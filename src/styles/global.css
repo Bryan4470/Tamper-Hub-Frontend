@@ -2019,6 +2019,14 @@ progress::-moz-progress-bar {
 .saved-results-workspace > * {
   min-width: 0;
 }
+.saved-results-detail > .card > .card-head > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.saved-results-detail > .card > .card-head > :not(:first-child) {
+  flex-shrink: 0;
+}
 .saved-results-workspace > .card .card-head {
   flex-direction: column;
   align-items: flex-start;
@@ -2621,4 +2629,106 @@ progress::-moz-progress-bar {
   .notebook-modal {
     padding: 1rem;
   }
+}
+
+.comparison-sample-image {
+  width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  background: #f8fafc;
+  border-radius: 12px;
+}
+.comparison-preflight {
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid #dfe3ed;
+  border-radius: 12px;
+}
+.comparison-source-path {
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+.comparison-source-picker {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem;
+  margin-block: 1rem;
+}
+.comparison-source-picker legend {
+  font-weight: 600;
+  padding-inline: 0.4rem;
+}
+.comparison-selected-source {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding-block: 0.65rem;
+  border-top: 1px solid var(--border);
+}
+.comparison-selected-source > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.comparison-selected-source small {
+  display: block;
+  color: var(--muted);
+}
+.comparison-prediction {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 210px;
+}
+.comparison-prediction small,
+.table-wrap th small {
+  display: block;
+  font-weight: normal;
+  color: var(--muted);
+}
+.comparison-correct {
+  color: #047857;
+}
+.comparison-incorrect {
+  color: #b91c1c;
+}
+.comparison-image-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(260px, 1fr);
+  gap: 1rem;
+  overflow-x: auto;
+}
+
+.dataset-csv-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 55vh;
+  object-fit: contain;
+  margin: auto;
+}
+
+.dataset-csv-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 16px;
+}
+.dataset-csv-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dataset-csv-thumbnail {
+  height: 220px;
+  display: grid;
+  place-items: center;
+  background: #f1f5f9;
+  overflow: hidden;
+}
+.dataset-csv-thumbnail img {
+  width: 100%;
+  height: 220px;
+  object-fit: contain;
 }

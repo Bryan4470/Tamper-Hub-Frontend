@@ -7,6 +7,7 @@ import type {
 } from "@/api/inferenceReportTypes";
 import type { HubProps } from "@/app/types";
 import { Table } from "@/components/data-display/Table";
+import { Modal } from "@/components/ui/Modal";
 import { Notice } from "@/components/ui/Notice";
 import { ReportEvaluation } from "@/features/inference/components/ReportEvaluation";
 import { ReportPredictions } from "@/features/inference/components/ReportPredictions";
@@ -33,6 +34,10 @@ export function InferenceReport({
     30000,
   );
   const [tab, setTab] = useState<(typeof tabs)[number]>("Predictions");
+  const [images, setImages] = useState<{
+    outcome: string;
+    csv?: string;
+  } | null>(null);
   const tabId = useId();
   const data = report.data;
   if (!data)
@@ -44,6 +49,21 @@ export function InferenceReport({
     );
   return (
     <section aria-label="Full inference report">
+      {images && (
+        <Modal
+          title={`${images.outcome.toUpperCase()} images${images.csv !== undefined ? ` — ${images.csv}` : ""}`}
+          onClose={() => setImages(null)}
+        >
+          <ReportPredictions
+            source={source}
+            go={go}
+            provenance={data.provenance}
+            initialOutcome={images.outcome}
+            csv={images.csv}
+            gallery
+          />
+        </Modal>
+      )}
       <Notice error>{report.error}</Notice>
       <div className="notice" aria-label="Report summary">
         <strong>
@@ -169,7 +189,12 @@ export function InferenceReport({
             errors={tab === "Error cases"}
           />
         )}
-        {tab === "Evaluation" && <ReportEvaluation report={data} />}
+        {tab === "Evaluation" && (
+          <ReportEvaluation
+            report={data}
+            onOpenImages={(outcome) => setImages({ outcome })}
+          />
+        )}
         {tab === "Per-CSV results" &&
           (data.per_csv.length ? (
             <Table
@@ -177,10 +202,23 @@ export function InferenceReport({
               columns={[
                 { key: "csv", label: "Input CSV" },
                 { key: "num_samples", label: "Evaluated" },
-                { key: "fp", label: "FP" },
-                { key: "fn", label: "FN" },
-                { key: "tp", label: "TP" },
-                { key: "tn", label: "TN" },
+                ...["fp", "fn", "tp", "tn"].map((key) => ({
+                  key,
+                  label: key.toUpperCase(),
+                  render: (row: Record<string, string | number | null>) => (
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={!Number(row[key])}
+                      aria-label={`View ${key.toUpperCase()} images for ${row.csv}`}
+                      onClick={() =>
+                        setImages({ outcome: key, csv: String(row.csv ?? "") })
+                      }
+                    >
+                      {row[key] ?? "N/A"}
+                    </button>
+                  ),
+                })),
                 ...[
                   ["accuracy", "Accuracy"],
                   ["precision", "Precision"],

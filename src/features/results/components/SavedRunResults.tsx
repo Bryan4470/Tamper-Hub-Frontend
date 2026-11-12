@@ -1,3 +1,4 @@
+import { BestCsvEpochResults } from "@/features/results/components/BestCsvEpochResults";
 import { TrainingOverview } from "@/features/results/components/TrainingOverview";
 import { useId, useState, type ReactNode } from "react";
 import { endpoints } from "@/api/endpoints";
@@ -17,12 +18,14 @@ import { useRemote } from "@/hooks/useRemote";
 
 export function SavedRunResults({
   selected,
+  initialCheckpoint = "",
   action,
   go,
   revision,
   act,
 }: Pick<HubProps, "revision" | "act" | "go"> & {
   selected: string;
+  initialCheckpoint?: string;
   action?: ReactNode;
 }) {
   const detail = useRemote<SavedRunDetail | null>(
@@ -31,11 +34,20 @@ export function SavedRunResults({
     revision,
     30000,
   );
-  const [tab, setTab] = useState("Results");
-  const [checkpoint, setCheckpoint] = useState("");
+  const [tab, setTab] = useState(
+    initialCheckpoint ? "Epoch details" : "Results",
+  );
+  const [checkpoint, setCheckpoint] = useState(initialCheckpoint);
   const tabId = useId();
-  const tabs = ["Overview", "Results", "Dataset distribution", "Epoch details"];
+  const tabs = [
+    "Overview",
+    "Results",
+    "Dataset distribution",
+    "Epoch details",
+    "Best epochs per CSV",
+  ];
   const [split, setSplit] = useState("");
+  const [epochSplit, setEpochSplit] = useState<string | null>(null);
   const [artifactId, setArtifactId] = useState("");
   const data = detail.data;
   const splits = [
@@ -128,13 +140,30 @@ export function SavedRunResults({
               />
             ) : tab === "Dataset distribution" ? (
               <DatasetDistribution runId={selected} revision={revision} />
+            ) : tab === "Best epochs per CSV" ? (
+              <BestCsvEpochResults
+                key={selected}
+                runName={data.run.name}
+                runId={selected}
+                revision={revision}
+                onSelect={(value, selectedSplit) => {
+                  setCheckpoint(value);
+                  setSplit(selectedSplit);
+                  setEpochSplit(selectedSplit);
+                  setTab("Epoch details");
+                  document.getElementById(`${tabId}-3`)?.focus();
+                }}
+              />
             ) : tab === "Epoch details" ? (
               <EpochDetails
+                go={go}
                 key={selected}
                 runId={selected}
                 revision={revision}
                 initialCheckpoint={checkpoint}
-                initialSplit={activeSplit === "test" ? "test" : "validation"}
+                initialSplit={
+                  epochSplit || (activeSplit === "test" ? "test" : "validation")
+                }
               />
             ) : (
               <>
@@ -204,6 +233,7 @@ export function SavedRunResults({
                         revision={revision}
                         act={act}
                         onOpenCheckpoint={(value) => {
+                          setEpochSplit(activeSplit);
                           setCheckpoint(value);
                           setTab("Epoch details");
                           document.getElementById(`${tabId}-3`)?.focus();

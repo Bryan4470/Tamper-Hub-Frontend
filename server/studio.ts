@@ -1,3 +1,5 @@
+import { deleteRunDirectory } from "./deleteRunDirectory.ts";
+import { saveGradcamBatch } from "./gradcamBatch.ts";
 import {
   cardPerformance,
   checkpointName,
@@ -63,8 +65,7 @@ export function studioRoots(env = process.env): Roots {
   return {
     project,
     imageRoots: (
-      env.TAMPER_STUDIO_IMAGE_ROOTS ||
-      `${project}:/mnt5/dataset:/mnt3/auto-ekyc:/mnt3/dataset/research/idv/idtamper`
+      env.TAMPER_STUDIO_IMAGE_ROOTS || `${project}:/mnt3:/mnt5:/routine_data`
     )
       .split(":")
       .filter(Boolean)
@@ -289,6 +290,32 @@ export function createStudioReader(roots: Roots) {
       throw new Error("Saved run not found. Refresh the saved results list.");
     await safe(run.directory);
     return run;
+  }
+
+  async function deleteRun(
+    id: string,
+    verifyUnlinked: (directory: string) => Promise<void>,
+  ) {
+    await list();
+    const run = await runById(id);
+    if (run.kind === "inference" || run.metadata.job_id)
+      throw new Error("Delete associated jobs through the jobs API.");
+    const directory = await safe(run.directory);
+    const canonicalRoots = await Promise.all(
+      allowed.map((root) => realpath(root).catch(() => resolve(root))),
+    );
+    if (canonicalRoots.some((root) => inside(directory, root)))
+      throw new Error("Cannot delete a configured result root or its parent.");
+    await verifyUnlinked(directory);
+    if ((await safe(run.directory)) !== directory)
+      throw new Error("Run directory changed. Refresh and retry.");
+    await deleteRunDirectory(directory, async () => {
+      if ((await safe(run.directory)) !== directory)
+        throw new Error("Run directory changed. Refresh and retry.");
+      await verifyUnlinked(directory);
+    });
+    runs.delete(id);
+    return { deleted: id };
   }
 
   async function collect(path: string) {
@@ -594,6 +621,7 @@ export function createStudioReader(roots: Roots) {
     id: string,
     artifactId: string,
     query: URLSearchParams,
+    all = false,
   ): Promise<SavedTable> {
     const run = await runById(id);
     const artifact = (await artifacts(run)).find(
@@ -655,7 +683,7 @@ export function createStudioReader(roots: Roots) {
         (card && row.card_type !== card)
       )
         continue;
-      if (total >= offset && items.length < limit)
+      if (all || (total >= offset && items.length < limit))
         items.push(
           source !== null || cell
             ? {
@@ -668,6 +696,27 @@ export function createStudioReader(roots: Roots) {
       total++;
     }
     return { items, columns: [...columns], total, unfiltered, offset, limit };
+  }
+
+  async function gradcamBatch(
+    id: string,
+    artifactId: string,
+    source: string,
+    outcome: string,
+  ) {
+    const run = await runById(id);
+    if (
+      !(await artifacts(run)).some(
+        (item) => item.id === artifactId && item.kind === "predictions",
+      )
+    )
+      throw new Error("Saved prediction artifact not found");
+    const query = new URLSearchParams({
+      source_csv: source,
+      confusion: outcome,
+    });
+    const result = await table(id, artifactId, query, true);
+    return saveGradcamBatch(roots.workspace, result.items, source, outcome);
   }
 
   async function predictionImage(
@@ -856,10 +905,12 @@ export function createStudioReader(roots: Roots) {
   }
 
   return {
+    deleteRun,
     list,
     detail,
     checkpoints,
     table,
+    gradcamBatch,
     downloadPath,
     predictionImage,
     distribution,

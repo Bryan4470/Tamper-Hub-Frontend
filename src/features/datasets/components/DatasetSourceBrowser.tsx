@@ -1,3 +1,4 @@
+import { DatasetCsvViewer } from "@/features/datasets/components/DatasetCsvViewer";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { submit } from "@/api/client";
 import { endpoints } from "@/api/endpoints";
@@ -43,6 +44,7 @@ export function DatasetSourceBrowser(
     props.revision,
     300000,
   );
+  const [csv, setCsv] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [query, setQuery] = useState("");
@@ -112,6 +114,9 @@ export function DatasetSourceBrowser(
         </button>
       }
     >
+      {csv && (
+        <DatasetCsvViewer key={csv} path={csv} onClose={() => setCsv("")} />
+      )}
       <Notice error>{sources.error}</Notice>
       <div className="source-toolbar">
         <Field label="Find a CSV">
@@ -178,7 +183,16 @@ export function DatasetSourceBrowser(
                       }
                     />
                     <span>
-                      <strong>{item.name}</strong>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          setCsv(item.path);
+                        }}
+                      >
+                        {item.name}
+                      </button>
                       <small>
                         {number(item.rows)} samples ·{" "}
                         {Object.entries(item.labels)

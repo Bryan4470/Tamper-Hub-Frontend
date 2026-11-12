@@ -426,7 +426,7 @@ provenance and prediction classification helpers with the metric aggregation so
 confusion-cell image counts match the table. Images are addressed by saved
 prediction artifact and row index, never by an arbitrary browser-supplied path.
 Real paths must remain under `TAMPER_STUDIO_IMAGE_ROOTS` (by default the project,
-`/mnt5/dataset`, and the two `/mnt3` dataset roots). The reader mounts these roots
+`/mnt3`, `/mnt5`, and `/routine_data`). The reader mounts these roots
 read-only. The old standalone prediction table in Epoch details is removed;
 prediction labels, scores and thresholds appear with each image instead.
 
@@ -477,3 +477,191 @@ POST/DELETE `/studio-api/v1/notebook/items/{item_id}/jobs/{job_id}` updates one
 association atomically without changing the note revision or attachments.
 The frontend reads job names through the existing jobs API and navigates to
 Job monitor. Unavailable jobs remain unlinkable; unlinking never deletes a job.
+
+## Saved comparison workspace
+
+Comparison now starts with a saved library and a setup modal. It accepts successful
+registered evaluation evidence, saved training checkpoint predictions, or inference predictions (including separate model
+choices for a multi-model inference job). The adapter verifies the artifact's
+actual model ID; manual checkpoint/job links are not used as proof of model identity.
+Legacy checkpoint metric summaries remain available under **Summary only**.
+
+`GET /comparison-sources` discovers paginated evidence. The existing comparison
+request fields remain compatible: `baseline_evaluation_id` and
+`candidate_evaluation_ids` accept evaluation IDs, or `inference_id@model_id` source
+references, or `training:<run_id>:<test|validation>:<prediction_filename>` for
+completed/imported training runs. `purpose` is validation, test, or exploratory. Preflight is a read-only
+`POST /comparisons/preflight`; saving queues a CPU comparison job. Neither action
+runs a model. Changing setup invalidates the displayed preflight. Duplicate setup
+creates a new comparison and leaves the old evidence intact.
+
+The backend `api/comparisons.py` reuses `src/evaluation.py` for calculations and
+writes independent normalized prediction tables, grouped metrics, and sample
+changes to `runs/<comparison_id>/comparison.sqlite3`. Its artifact ID is stored in
+the existing registry (`registry/registry.sqlite3`); the result JSON contains
+source artifact hashes, checkpoint/configuration identity, thresholds, purpose,
+and cohort hash. The **Evidence** tab downloads both the JSON report and SQLite
+snapshot. Original images are loaded on demand through authenticated, allowed-root
+checked endpoints; images are not copied or claimed to be immutable.
+
+The global eligible intersection drives every paired metric and change category.
+Dataset slices use baseline CSV/card membership, then the first available source
+for samples absent from the baseline. Failures and exclusions are separate from
+TP/TN/FP/FN. Rates without the required class remain undefined. Path-derived sample
+IDs do not establish image-content or preprocessing equivalence, so the UI calls
+these reports aligned with unverified provenance and assigns no verified winner.
+The legacy API `ranking` field remains a descriptive metric ordering for compatibility.
+
+Dataset and sample tables are paginated server-side. Name/notes edits use
+`expected_updated_at` to reject stale writes; numerical results are unchanged.
+Deleting a comparison uses the existing terminal-job cleanup and retains source
+jobs and models. Existing dependency guards can prevent deleting referenced source
+jobs. If original evidence files disappear outside that API, completed comparison
+numbers remain readable from their independent snapshot.
+
+Current boundaries: one evidence record per baseline/candidate (an inference record
+may contain multiple dataset artifacts); no arbitrary legacy-CSV import here, no
+content-hash verification, combined evidence from multiple jobs, threshold tuning,
+automatic inference, or notebook integration. The preflight currently runs
+synchronously; large-source background preflight and artifact caching are follow-up
+scaling work. The purpose field records the reviewer's declaration and does not
+independently prove that a dataset was held out. Names/notes are mutable; changing
+comparison policy requires duplicating the setup into a new record.
+
+### Test-set comparison and side-by-side predictions
+
+Test-purpose comparisons open on the dataset matrix: one CSV/card group per row,
+with a column for each baseline/candidate showing the highlighted metric,
+TP/TN/FP/FN, FAR/FRR, denominators, failures, and exclusions. **View predictions**
+opens all saved image predictions for that group across every model; the separate
+Changed predictions tab keeps the focused regression/improvement workflow.
+
+`GET /comparisons/{id}/dataset-matrix` paginates whole CSV/card groups so a model
+column cannot disappear at a page boundary. `GET /comparisons/{id}/prediction-matrix`
+paginates unique sample IDs and returns every model's decision, tamper probability,
+threshold, change category, and image reference for that page. Both endpoints read
+existing comparison snapshots and reuse the authenticated image route.
+
+`api/comparison_training.py` discovers prediction CSVs (including gzip) under
+`eval_results/predictions` and `val_eval_results/predictions` for registered or
+imported completed training runs. It validates the file's checkpoint and split
+columns, identities, scores, and per-card thresholds. Test and validation purpose
+selections hide the opposite split in setup; preflight rejects mismatches as well.
+Original CSV provenance is recovered from `metadata_source_csv` or
+`metadata_json.source_csv`, retaining the recorded manifest CSV in the normalized
+snapshot. Aggregate-only legacy checkpoints still use the summary-only view.
+
+A confirmed saved split means the rows came from the explicit training test/validation
+output; it does not prove that training/test data were disjoint or that the image
+bytes have not changed. Ordinary inference/evaluation evidence with an unspecified
+split keeps its reviewer-declared designation. No inference is started by browsing.
+
+## Data collection CSV export
+
+CSV export lists card-type folders (such as
+`v1_mykad26_tamper/tamper_ic_1digit_crop/mykadfront`) under
+`/mnt5/auto-ekyc/idphysicaltamper`, with searchable relative paths and recursive
+crop counts. Users select card folders and explicitly choose `genuine` or `tamper`
+for each. The exporter automatically reads their `crop/` subfolders; raw, orig,
+and crop internals are not separate picker rows.
+
+The optional bearer-protected `GET/POST /studio-api/v1/collection-export` endpoint
+runs in the local reader. It includes images beneath card-type `crop/` directories,
+including the 2026 card types, and normalizes legacy `mykadfornt` to `mykadfront`.
+Symbolic links, raw/original images, and non-image files are excluded. Each card
+type gets a separate CSV with `image_path,fraud_type,card_type` columns and absolute
+image paths. Relative collection names are joined with underscores, removing
+repeated boundary words: `v1_mykad26_tamper/tamper_islam_crop` produces
+`v1_mykad26_tamper_islam_crop_mykadfront.csv` for front images.
+A class suffix on the collection is replaced by the scenario class:
+`v1_mykad26_tamper/genuine/mykadfront` saves
+`genuine/v1_mykad26_genuine_mykadfront.csv` in source mode.
+
+POST accepts `destination: "source"` to save in the selected card folder's parent
+collection folder, or an
+absolute destination within the collection root or
+`/mnt5/dataset/tamper/tamper_csv/data`. Omission retains the legacy
+`data_collection_export` destination. Missing destinations are created; symlink
+paths and destinations outside these roots are rejected. Writes atomically replace
+matching CSV filenames. Results identify each file and row count or a folder error.
+Browsing never writes CSVs. The reader requires writable mounts for the collection
+root and CSV data root. The Docker reader runs with the configured host UID (`1003:1003` by default)
+and also joins `data_dev` (GID 1046). Running it as root causes write failures on
+this NFS mount, including in the otherwise writable CSV export destination.
+On network storage, an administrator must grant access on the storage server if
+ACL or ownership changes from the host are rejected. Image file permissions do
+not need to change. Rebuild reader
+and web containers to deploy. The API needs
+the source mount and allowed root to consume image paths in subsequent jobs.
+
+### Missing images during training
+
+Training validation and submission skip missing image rows in selected training,
+validation, and test datasets before splitting and freezing job manifests. Warnings
+report exclusions per dataset/split, and split counts reflect available images.
+Registered datasets and source CSVs are preserved. Changed-image checks still
+block submission, as do datasets with no available images and invalid class coverage.
+Before execution, the worker verifies frozen input hashes and the size/mtime of
+images in those job manifests, rather than revalidating excluded source rows.
+An included image that disappears after submission requires resubmission; an
+included image whose metadata changes still requires a new dataset version.
+
+### Grad-CAM from image outcomes
+
+The epoch image viewer offers individual and batch Grad-CAM actions. The batch
+button calls `POST /studio-api/v1/runs/:id/gradcam-batch` with the prediction
+artifact, source CSV, and confusion outcome. The reader uses the same epoch,
+split, CSV, and outcome filters as the viewer, but collects all matching rows
+in one scan without pagination. It writes a uniquely named CSV under
+`TRAINING_STUDIO_WORKSPACE/gradcam-inputs` (default:
+`<TAMPER_STUDIO_PROJECT>/training_studio/workspace/gradcam-inputs`). Preparing a
+batch does not submit a job. These snapshots are retained for review/retries;
+operators can remove unused snapshots once no pending form references them.
+
+The operations backend must have access to that directory and the absolute
+image paths in the CSV. The Grad-CAM form fixes the prepared input selection,
+preserves per-image card types, and submits one existing `/gradcam-runs` job
+with `input_type: "csv"` and `limit: null` only after Generate is clicked.
+A common saved threshold is prefilled; mixed or missing thresholds use the
+checkpoint configuration unless the user supplies an override. Existing
+Grad-CAM polling, per-image failure reporting, and downloads handle results.
+
+Saved results shows training and legacy training runs only. Runs with associated
+jobs retain job deletion; unlinked runs can delete their entire saved folder after
+confirmation. `DELETE /studio-api/v1/runs/:id` rediscovers the folder, restricts it
+to configured result roots, protects the roots themselves, and checks the operations
+API for associated training jobs before removal. This check uses `TAMPER_API_URL`
+(default `http://127.0.0.1:7501`) and forwards bearer authentication; if verification
+fails, the folder is kept. Configure it to match the frontend's operations backend.
+
+When local run-folder deletion returns `EACCES` or `EPERM`, the reader repeats
+its path and associated-job checks, then retries using `docker run --rm` with
+`alpine:latest` (override with `TAMPER_STUDIO_DELETE_IMAGE`). The image must already
+exist locally; no image is pulled. The container has no network, a read-only root
+filesystem, and only DAC_OVERRIDE/FOWNER capabilities. It mounts the run's parent
+and invokes `rm` with the single validated run path as an argument, without a shell.
+The reader process needs Docker CLI/daemon access on the same host and identical
+host paths. Containerized readers without Docker access do not support this
+fallback; read-only mount errors are deliberately not retried through Docker.
+
+The Hub Compose deployment enables the Docker fallback in its reader image,
+mounts `/var/run/docker.sock`, and adds the host socket group through
+`TAMPER_DOCKER_GID` (default `984`). Docker socket access grants host-level control;
+keep the reader behind the same-origin app and its configured authentication.
+`TAMPER_API_URL=http://api:7501` enables associated-job checks inside Compose.
+`TAMPER_STUDIO_DELETE_READONLY=1` explicitly permits the validated Docker fallback
+for `EROFS` as well, so normal reader mounts can remain read-only. The helper uses
+identical host paths and a locally available `alpine:latest` image.
+
+Dataset library CSV names open a read-only, paginated image-path viewer.
+The local Studio server reads these CSVs and their images through
+`/studio-api/v1/dataset-csv`; CSVs and images must be inside
+`TAMPER_STUDIO_IMAGE_ROOTS` (including resolved symlink targets). Relative
+`image_path` values resolve from the CSV directory. Previewing does not register
+a dataset or submit a job. Remote backend paths must also be mounted locally
+for this viewer to read them.
+
+The Docker reader also mounts `/mnt3` and `/mnt5` read-only for CSV image
+previews, including client-issue folders and original routine-data paths.
+Existing narrower writable mounts for exports and notebook files are preserved.
+Set `TAMPER_STUDIO_IMAGE_ROOTS` to a colon-separated list to override image access.

@@ -1,3 +1,4 @@
+import { CsvExportPage } from "@/pages/CsvExportPage";
 import { GradcamPage } from "@/pages/GradcamPage";
 import { ModelsPage } from "@/pages/ModelsPage";
 import { NotebookPage } from "@/pages/NotebookPage";
@@ -48,8 +49,9 @@ export function App() {
         <ResultsNavigation page={page} go={props.go} />
       )}
       {page === "models" && <ModelsPage {...props} />}
-      {page === "results" && <SavedResultsPage {...props} />}
+      {page === "results" && <SavedResultsPage key={props.target} {...props} />}
       {page === "overview" && <OverviewPage {...props} workers={workers} />}
+      {page === "csv-export" && <CsvExportPage />}
       {page === "datasets" && <DatasetsPage {...props} />}
       {page === "training" && <TrainingPage {...props} />}
       {page === "gradcam" && <GradcamPage key={props.target} {...props} />}

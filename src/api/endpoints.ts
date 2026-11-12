@@ -17,6 +17,7 @@ const resource = (collection: string) => ({
 });
 
 export const endpoints = {
+  collectionExport: "/studio-api/v1/collection-export",
   notebook: "/studio-api/v1/notebook",
   notebookItems: {
     job: (id: string, jobId: string) =>
@@ -44,8 +45,9 @@ export const endpoints = {
       offset: number,
       outcome: string,
       search: string,
+      csv?: string,
     ) =>
-      `/inference-report/rows?${reportQuery(source)}&${new URLSearchParams({ offset: String(offset), limit: "24", outcome, q: search })}`,
+      `/inference-report/rows?${reportQuery(source)}&${new URLSearchParams({ offset: String(offset), limit: "24", outcome, q: search, ...(csv !== undefined ? { source_csv: csv } : {}) })}`,
     image: (source: ReportSource, index: number) =>
       `/inference-report/image?${reportQuery(source)}&index=${index}`,
     file: (source: ReportSource, name: string) =>
@@ -80,6 +82,13 @@ export const endpoints = {
       offset: number,
     ) =>
       `/studio-api/v1/runs/${encodeURIComponent(id)}/table?${new URLSearchParams({ artifact, source_csv: source, confusion: cell, offset: String(offset), limit: "12" })}`,
+    gradcamBatch: (
+      id: string,
+      artifact: string,
+      source: string,
+      cell: string,
+    ) =>
+      `/studio-api/v1/runs/${encodeURIComponent(id)}/gradcam-batch?${new URLSearchParams({ artifact, source_csv: source, confusion: cell })}`,
     predictionImage: (id: string, artifact: string, index: number) =>
       `/studio-api/v1/runs/${encodeURIComponent(id)}/image?${new URLSearchParams({ artifact, index: String(index) })}`,
     download: (id: string, artifact: string) =>
@@ -92,6 +101,8 @@ export const endpoints = {
       `/datasets/${encodeURIComponent(id)}/preview?limit=${limit}&offset=${offset}`,
     validate: (id: string) => `/datasets/${encodeURIComponent(id)}/validate`,
   },
+  datasetCsv: (path: string, offset = 0, index?: number) =>
+    `/studio-api/v1/dataset-csv?${new URLSearchParams({ path, offset: String(offset), ...(index === undefined ? {} : { index: String(index) }) })}`,
   datasetSources: "/dataset-sources",
   datasetCollections: "/dataset-collections",
   models: {
@@ -137,7 +148,21 @@ export const endpoints = {
   },
   evaluations: resource("/evaluations"),
   sweeps: resource("/threshold-sweeps"),
-  comparisons: resource("/comparisons"),
+  comparisons: {
+    ...resource("/comparisons"),
+    sources: "/comparison-sources?limit=1000",
+    datasetMatrix: (id: string, query: URLSearchParams) =>
+      `/comparisons/${encodeURIComponent(id)}/dataset-matrix?${query}`,
+    predictionMatrix: (id: string, query: URLSearchParams) =>
+      `/comparisons/${encodeURIComponent(id)}/prediction-matrix?${query}`,
+    preflight: "/comparisons/preflight",
+    datasets: (id: string, offset = 0) =>
+      `/comparisons/${encodeURIComponent(id)}/datasets?limit=100&offset=${offset}`,
+    samples: (id: string, query: URLSearchParams) =>
+      `/comparisons/${encodeURIComponent(id)}/samples?${query}`,
+    image: (id: string, query: URLSearchParams) =>
+      `/comparisons/${encodeURIComponent(id)}/image?${query}`,
+  },
   artifacts: {
     ...resource("/artifacts"),
     importPredictions: "/artifacts/import-predictions",
@@ -145,8 +170,8 @@ export const endpoints = {
   },
   jobs: {
     ...resource("/jobs"),
-    list: (status = "", limit = 100) =>
-      `/jobs?limit=${limit}${status ? `&status=${encodeURIComponent(status)}` : ""}`,
+    list: (status = "", limit = 100, offset = 0) =>
+      `/jobs?limit=${limit}${status ? `&status=${encodeURIComponent(status)}` : ""}${offset ? `&offset=${offset}` : ""}`,
     logs: (id: string, cursor: number) =>
       `/jobs/${encodeURIComponent(id)}/logs?cursor=${cursor}`,
     cancel: (id: string) => `/jobs/${encodeURIComponent(id)}/cancel`,

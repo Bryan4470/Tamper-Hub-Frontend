@@ -1,3 +1,4 @@
+import type { HubProps } from "@/app/types";
 import { EpochCsvResults } from "@/features/results/components/EpochCsvResults";
 import { MetricLabel } from "@/components/data-display/MetricLabel";
 import { useState } from "react";
@@ -11,11 +12,13 @@ import { useRemote } from "@/hooks/useRemote";
 import { pct } from "@/utils/format";
 
 export function EpochDetails({
+  go,
   runId,
   revision,
   initialSplit = "validation",
   initialCheckpoint = "",
 }: {
+  go: HubProps["go"];
   runId: string;
   revision: number;
   initialSplit?: string;
@@ -136,6 +139,7 @@ export function EpochDetails({
             revision={revision}
           />
           <EpochCsvResults
+            go={go}
             key={`${runId}:${activeSplit}:${epoch.checkpoint}`}
             runId={runId}
             epoch={epoch}

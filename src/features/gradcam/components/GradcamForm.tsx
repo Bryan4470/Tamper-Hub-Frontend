@@ -4,7 +4,7 @@ import { BusyButton } from "@/components/ui/BusyButton";
 import { useState } from "react";
 import { api, submit } from "@/api/client";
 import { endpoints } from "@/api/endpoints";
-import type { SavedCheckpointList } from "@/api/studioTypes";
+import type { GradcamBatch, SavedCheckpointList } from "@/api/studioTypes";
 import type { Row } from "@/api/types";
 import type { HubProps } from "@/app/types";
 import { Field } from "@/components/ui/Field";
@@ -27,6 +27,7 @@ export function GradcamForm({
       return {};
     }
   })();
+  const batch = initial.batch as GradcamBatch | undefined;
   const [modelSource, setModelSource] = useState("saved");
   const [inputSource, setInputSource] = useState("server");
   const [checkpoint, setCheckpoint] = useState(initial.checkpoint_path || "");
@@ -49,14 +50,16 @@ export function GradcamForm({
     60000,
   );
   const [name, setName] = useState("Grad-CAM");
-  const [inputType, setInputType] = useState("image");
+  const [inputType, setInputType] = useState(batch ? "csv" : "image");
   const [path, setPath] = useState(initial.image_path || "");
   const [folderFiles, setFolderFiles] = useState<File[]>([]);
   const [file, setFile] = useState<File | null>(null);
   const [card, setCard] = useState(initial.card_type || "mykadfront");
   const [device, setDevice] = useState("cpu");
   const [limit, setLimit] = useState("50");
-  const [threshold, setThreshold] = useState("");
+  const [threshold, setThreshold] = useState(
+    initial.threshold == null ? "" : String(initial.threshold),
+  );
   const checkpoints = useRemote<SavedCheckpointList>(
     endpoints.studio.checkpoints,
     { items: [] },
@@ -89,6 +92,25 @@ export function GradcamForm({
         side. Heatmaps explain class attribution; they are not tamper
         segmentation masks.
       </p>
+      {batch && (
+        <div className="notice" role="status">
+          <strong>
+            {batch.total} images ·{" "}
+            {batch.outcome ? batch.outcome.toUpperCase() : "All outcomes"}
+          </strong>
+          <p>{batch.source_csv}</p>
+          <p>
+            All matching images across every page are included. This selection
+            is fixed; review the checkpoint and device before generating.
+          </p>
+          {batch.threshold === null && (
+            <p>
+              Saved thresholds vary or are unavailable. The checkpoint
+              configuration will supply thresholds unless you enter an override.
+            </p>
+          )}
+        </div>
+      )}
       <Notice error>{checkpoints.error}</Notice>
       <form
         aria-label="Grad-CAM"
@@ -114,7 +136,7 @@ export function GradcamForm({
               input_path: path || "upload",
               card_type: card,
               device,
-              limit: limit ? Number(limit) : null,
+              limit: batch ? null : limit ? Number(limit) : null,
               threshold: threshold ? Number(threshold) : null,
             };
             let accepted: Row;
@@ -222,6 +244,7 @@ export function GradcamForm({
         </div>
         <Field label="Input source">
           <select
+            disabled={!!batch}
             value={inputSource}
             onChange={(e) => {
               setInputSource(e.target.value);
@@ -238,6 +261,7 @@ export function GradcamForm({
           {inputSource === "server" && (
             <Field label="Input type">
               <select
+                disabled={!!batch}
                 value={inputType}
                 onChange={(e) => {
                   setInputType(e.target.value);
@@ -250,7 +274,14 @@ export function GradcamForm({
               </select>
             </Field>
           )}
-          <Field label="Card type">
+          <Field
+            label="Card type"
+            hint={
+              batch
+                ? "Used for images without a saved card type. Saved card types are preserved."
+                : undefined
+            }
+          >
             <select value={card} onChange={(e) => setCard(e.target.value)}>
               {[
                 "mykadfront",
@@ -267,6 +298,7 @@ export function GradcamForm({
           <Field label="Server input path">
             <input
               required={!file}
+              readOnly={!!batch}
               value={path}
               onChange={(e) => {
                 setPath(e.target.value);
@@ -342,15 +374,17 @@ export function GradcamForm({
                 onChange={(e) => setName(e.target.value)}
               />
             </Field>{" "}
-            <Field label="Image limit (blank for all)">
-              <input
-                type="number"
-                min="1"
-                max="10000"
-                value={limit}
-                onChange={(e) => setLimit(e.target.value)}
-              />
-            </Field>{" "}
+            {!batch && (
+              <Field label="Image limit (blank for all)">
+                <input
+                  type="number"
+                  min="1"
+                  max="10000"
+                  value={limit}
+                  onChange={(e) => setLimit(e.target.value)}
+                />
+              </Field>
+            )}{" "}
             <Field label="Threshold (blank uses checkpoint config)">
               <input
                 type="number"
@@ -378,7 +412,9 @@ export function GradcamForm({
                 : !path.trim())
           }
         >
-          Generate visualization
+          {batch
+            ? `Generate ${batch.total} visualizations`
+            : "Generate visualization"}
         </BusyButton>
       </form>
     </Card>

@@ -1,5 +1,6 @@
 import type { PageName } from "@/app/types";
 const paths: Record<PageName, string> = {
+  "csv-export": "M5 3h10l4 4v14H5z M14 3v5h5 M12 10v8 m-3-3 3 3 3-3",
   notebook: "M5 3h15v18H5z M3 7h4 M3 12h4 M3 17h4 M10 8h6 M10 12h6 M10 16h4",
   gradcam:
     "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6",

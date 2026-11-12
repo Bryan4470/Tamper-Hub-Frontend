@@ -75,14 +75,38 @@ export function DeleteSavedRunButton({
   }, [run.id, run.inference_id, run.directory, run.kind]);
   return (
     <div>
-      <DeleteJobButton
-        jobId={job?.id}
-        status={job?.status}
-        name={run.name}
-        busy={busy || loading}
-        act={act}
-        onDeleted={onDeleted}
-      />
+      {!job && !loading && !error ? (
+        <button
+          type="button"
+          className="danger-button small"
+          aria-label={`Delete run ${run.name}`}
+          disabled={busy}
+          onClick={() => {
+            if (
+              busy ||
+              !window.confirm(
+                `Delete “${run.name}” and its entire run folder? This cannot be undone.\n${run.directory}`,
+              )
+            )
+              return;
+            void act(async () => {
+              await api(endpoints.studio.detail(run.id), { method: "DELETE" });
+              onDeleted();
+            }, "Run folder deleted.");
+          }}
+        >
+          Delete
+        </button>
+      ) : (
+        <DeleteJobButton
+          jobId={job?.id}
+          status={job?.status}
+          name={run.name}
+          busy={busy || loading || !!error}
+          act={act}
+          onDeleted={onDeleted}
+        />
+      )}
       <Notice error>{error}</Notice>
     </div>
   );

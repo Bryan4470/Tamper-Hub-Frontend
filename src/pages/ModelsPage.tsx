@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { api } from "@/api/client";
 import { endpoints } from "@/api/endpoints";
+import type { SavedCheckpointList } from "@/api/studioTypes";
 import type { Row } from "@/api/types";
 import type { HubProps } from "@/app/types";
 import { Table } from "@/components/data-display/Table";
@@ -54,7 +55,7 @@ export function ModelsPage(props: HubProps) {
       <ModelRegistrationForm {...props} onRegistered={setSelected} />
       <Card
         title="Registered checkpoints"
-        subtitle="Choose a model to start an inference run."
+        subtitle="Choose a model to open its saved epoch results."
       >
         {props.models.length ? (
           <Table
@@ -62,7 +63,25 @@ export function ModelsPage(props: HubProps) {
             selected={selected}
             onRow={(model) => {
               setSelected(model.id);
-              props.go("inference", model.id);
+              void props.act(async () => {
+                const checkpoints = await api<SavedCheckpointList>(
+                  endpoints.studio.checkpoints,
+                );
+                const checkpoint = checkpoints.items.find(
+                  (item) => item.checkpoint_path === model.checkpoint_path,
+                );
+                if (!checkpoint)
+                  throw new Error(
+                    "No saved training results were found for this checkpoint.",
+                  );
+                props.go(
+                  "results",
+                  new URLSearchParams({
+                    run: checkpoint.run_id,
+                    checkpoint: checkpoint.name.replace(/\.pth$/i, ""),
+                  }).toString(),
+                );
+              }, "");
             }}
             columns={[
               { key: "name", label: "Model" },

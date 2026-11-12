@@ -1,3 +1,4 @@
+import type { HubProps } from "@/app/types";
 import { EpochImageViewer } from "@/features/results/components/EpochImageViewer";
 import { csvDisplayName } from "@/utils/csvDisplayName";
 import { useState, useRef } from "react";
@@ -47,11 +48,13 @@ const rates = new Set([
 ]);
 
 export function EpochCsvResults({
+  go,
   runId,
   epoch,
   revision,
 }: {
   revision: number;
+  go: HubProps["go"];
   runId: string;
   epoch: EpochRecord;
 }) {
@@ -215,6 +218,8 @@ export function EpochCsvResults({
       <div ref={viewerAnchor}>
         {viewer && prediction && (
           <EpochImageViewer
+            go={go}
+            checkpoint={epoch.checkpoint}
             key={`${prediction.id}:${viewer.csv}:${viewer.cell}:${viewer.version}`}
             runId={runId}
             artifactId={prediction.id}

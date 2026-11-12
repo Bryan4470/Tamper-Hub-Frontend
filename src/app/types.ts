@@ -5,6 +5,7 @@ export type PageName =
   | "models"
   | "overview"
   | "datasets"
+  | "csv-export"
   | "training"
   | "inference"
   | "gradcam"

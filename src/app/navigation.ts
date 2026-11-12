@@ -10,10 +10,15 @@ export const navigation: [PageName, string, string][] = [
   ["comparison", "Comparison", "⇄"],
   ["models", "Models", "▣"],
   ["datasets", "Datasets", "▦"],
+  ["csv-export", "CSV export", "▦"],
   ["jobs", "Job monitor", "≡"],
   ["notebook", "Notebook", "▤"],
 ];
 export const titles: Record<PageName, [string, string]> = {
+  "csv-export": [
+    "CSV export",
+    "Export preprocessed data collection folders with a fraud label.",
+  ],
   notebook: [
     "Notebook",
     "A place for future updates, ideas, and things to revisit.",
@@ -24,7 +29,7 @@ export const titles: Record<PageName, [string, string]> = {
   ],
   models: [
     "Model registry",
-    "Register checkpoints, then choose a model for inference.",
+    "Register checkpoints and inspect their saved epoch results.",
   ],
   results: [
     "Saved results",

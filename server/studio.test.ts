@@ -19,6 +19,16 @@ import { studioMiddleware } from "./middleware.ts";
 
 test("uses the mounted checkpoint directory by default", () => {
   const roots = studioRoots({ TAMPER_STUDIO_PROJECT: "/tmp/tamper-project" });
+  assert.deepEqual(roots.imageRoots, [
+    "/tmp/tamper-project",
+    "/mnt3",
+    "/mnt5",
+    "/routine_data",
+  ]);
+  assert.deepEqual(
+    studioRoots({ TAMPER_STUDIO_IMAGE_ROOTS: "/custom/images" }).imageRoots,
+    ["/custom/images"],
+  );
   assert.equal(roots.results, "/mnt5/dataset/tamper/tamper_hub/results");
   assert.equal(roots.legacyResults, "/tmp/tamper-project/results");
   assert.equal(roots.checkpoints, "/mnt5/dataset/tamper/checkpoints");
@@ -535,5 +545,129 @@ test("CSV image drilldown matches confusion counts and rejects escaped image pat
   await assert.rejects(
     reader.predictionImage(run.id, "unknown", "0"),
     /not found/,
+  );
+});
+
+test("Grad-CAM snapshots include every filtered row and stay fixed after source changes", async (t) => {
+  const { put, reader } = await fixture(t);
+  await put("checkpoints/batch/config.yaml", "training: {}\n");
+  const path = "checkpoints/batch/eval_results/predictions/epoch_1.csv";
+  const header =
+    "image_path,source_csv,ground_truth,prediction,checkpoint,split,card_type,threshold\n";
+  const lines = Array.from(
+    { length: 205 },
+    (_, i) =>
+      `"/images/card,${i}.jpg",cards.csv,tamper,genuine,epoch_1,test,mykadback,0`,
+  );
+  lines.push(
+    "/images/other.jpg,other.csv,tamper,genuine,epoch_1,test,mykadfront,0.25",
+  );
+  lines.push("/images/tp.jpg,cards.csv,tamper,tamper,epoch_1,test,mykadback,0");
+  lines.push(
+    "/images/epoch2.jpg,cards.csv,tamper,genuine,epoch_2,test,mykadback,0",
+  );
+  lines.push(
+    "/images/validation.jpg,cards.csv,tamper,genuine,epoch_1,validation,mykadback,0",
+  );
+  await put(path, header + lines.join("\n") + "\n");
+  const run = (await reader.list()).items[0];
+  const artifact = (await reader.detail(run.id)).artifacts.find(
+    (item) => item.kind === "predictions",
+  )!;
+  const batch = await reader.gradcamBatch(
+    run.id,
+    artifact.id,
+    "cards.csv",
+    "fn",
+  );
+  const middleware = studioMiddleware(reader);
+  const server = createServer((req, res) =>
+    middleware(req, res, () => res.end()),
+  );
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const endpoint = `http://127.0.0.1:${address.port}/studio-api/v1/runs/${run.id}/gradcam-batch`;
+  const url =
+    endpoint +
+    "?" +
+    new URLSearchParams({
+      artifact: artifact.id,
+      source_csv: "cards.csv",
+      confusion: "fn",
+    });
+  assert.equal((await fetch(url)).status, 405);
+  assert.equal((await fetch(endpoint, { method: "POST" })).status, 400);
+  assert.equal(
+    (
+      await fetch(url, {
+        method: "POST",
+        headers: { Origin: "https://other.invalid" },
+      })
+    ).status,
+    403,
+  );
+  const response = await fetch(url, { method: "POST" });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).total, 205);
+  assert.equal(batch.total, 205);
+  assert.equal(batch.threshold, 0);
+  assert.equal(batch.card_type, "mykadback");
+  const rows = [];
+  for await (const row of csvRows(batch.input_path)) rows.push(row);
+  assert.equal(rows.length, 205);
+  assert.equal(rows[204].image_path, "/images/card,204.jpg");
+  const snapshot = await readFile(batch.input_path, "utf8");
+  assert.equal(
+    (await reader.gradcamBatch(run.id, artifact.id, "cards.csv", "")).total,
+    206,
+  );
+  await assert.rejects(
+    reader.gradcamBatch(run.id, artifact.id, "missing.csv", "fn"),
+    /No images match/,
+  );
+  await assert.rejects(
+    reader.gradcamBatch(run.id, artifact.id, "cards.csv", "invalid"),
+    /Invalid confusion/,
+  );
+  await assert.rejects(
+    reader.gradcamBatch(run.id, "missing", "cards.csv", "fn"),
+    /artifact not found/,
+  );
+  await put(
+    path,
+    header + "relative.jpg,cards.csv,tamper,genuine,epoch_1,test,mykadback,0\n",
+  );
+  await assert.rejects(
+    reader.gradcamBatch(run.id, artifact.id, "cards.csv", "fn"),
+    /Absolute server image paths/,
+  );
+  assert.equal(await readFile(batch.input_path, "utf8"), snapshot);
+});
+
+test("deletes only the selected unlinked training folder after verification", async (t) => {
+  const { put, reader } = await fixture(t);
+  const config = await put("checkpoints/delete/config.yaml", "training: {}\n");
+  await put("checkpoints/keep/config.yaml", "training: {}\n");
+  await put("checkpoints/delete/checkpoints/epoch.pth", "weights");
+  const run = (await reader.list()).items.find((run) => run.name === "delete")!;
+  await assert.rejects(
+    reader.deleteRun(run.id, async () => {
+      throw new Error("Associated job");
+    }),
+    /Associated job/,
+  );
+  assert.equal(await readFile(config, "utf8"), "training: {}\n");
+  let verified = false;
+  await reader.deleteRun(run.id, async (directory) => {
+    assert.equal(directory, run.directory);
+    verified = true;
+  });
+  assert.equal(verified, true);
+  await assert.rejects(readFile(config), { code: "ENOENT" });
+  assert.deepEqual(
+    (await reader.list()).items.map((run) => run.name),
+    ["keep"],
   );
 });

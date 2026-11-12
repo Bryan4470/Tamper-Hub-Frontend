@@ -50,8 +50,21 @@ export function submit(path: string, body: Row, idempotent = true) {
   });
 }
 
-export async function fetchBlob(path: string): Promise<Blob> {
-  const response = await fetch(requestUrl(path), { headers: headers() });
-  if (!response.ok) throw new Error(`Download failed: HTTP ${response.status}`);
+export async function fetchBlob(
+  path: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const response = await fetch(requestUrl(path), {
+    headers: headers(),
+    signal,
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(
+      typeof data?.detail === "string"
+        ? data.detail
+        : `Download failed: HTTP ${response.status}`,
+    );
+  }
   return response.blob();
 }

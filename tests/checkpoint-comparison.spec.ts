@@ -68,6 +68,12 @@ test("compare saved checkpoints without submitting jobs", async ({ page }) => {
   await page.goto("/");
   await page.locator("nav").getByRole("button", { name: "Comparison" }).click();
   await page
+    .getByRole("button", {
+      name: "Show checkpoint summaries (summary only)",
+      exact: true,
+    })
+    .click();
+  await page
     .getByRole("combobox", { name: "Baseline run", exact: true })
     .selectOption("run_a");
   await page

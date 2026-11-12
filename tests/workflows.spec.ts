@@ -398,8 +398,20 @@ test("registered models and compute settings are used by batch inference", async
   await page
     .getByRole("button", { name: "Register model", exact: true })
     .click();
-  await page.getByRole("button", { name: /Candidate model/ }).click();
+  await expect(
+    page
+      .locator("td:first-child")
+      .getByRole("button", { name: "Candidate model", exact: true }),
+  ).toBeVisible();
+  await page
+    .locator("nav")
+    .getByRole("button", { name: "Inference", exact: true })
+    .click();
   await page.getByText("Registered datasets", { exact: true }).click();
+  await page
+    .getByRole("group", { name: "Model checkpoints" })
+    .getByRole("checkbox", { name: /Candidate model/ })
+    .check();
   await expect(
     page
       .getByRole("group", { name: "Model checkpoints" })
@@ -424,8 +436,20 @@ test("registered models and compute settings are used by batch inference", async
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("button", { name: "Models", exact: true })
     .click();
-  await page.getByRole("button", { name: /Candidate model/ }).click();
+  await expect(
+    page
+      .locator("td:first-child")
+      .getByRole("button", { name: "Candidate model", exact: true }),
+  ).toBeVisible();
+  await page
+    .locator("nav")
+    .getByRole("button", { name: "Inference", exact: true })
+    .click();
   await page.getByText("Registered datasets", { exact: true }).click();
+  await page
+    .getByRole("group", { name: "Model checkpoints" })
+    .getByRole("checkbox", { name: /Candidate model/ })
+    .check();
   await expect(
     page.getByRole("heading", { name: "Run inference", exact: true }),
   ).toBeVisible();
@@ -528,59 +552,66 @@ test("imported predictions and tuned thresholds feed the evaluation form", async
   });
 });
 
-test("comparison keeps policies and shows incompatible evidence", async ({
+test("comparison preflight blocks mismatches and invalidates when policy changes", async ({
   page,
 }) => {
   let submitted: unknown;
-  await page.route("**/api/v1/evaluations?**", (route) =>
+  await page.route("**/api/v1/comparison-sources?**", (route) =>
     route.fulfill({
       json: collection([
-        { id: "evaluation_base", name: "Baseline", status: "succeeded" },
-        { id: "evaluation_candidate", name: "Candidate", status: "succeeded" },
+        {
+          id: "evaluation_base",
+          name: "Baseline",
+          model_name: "Epoch 28",
+          kind: "evaluation",
+        },
+        {
+          id: "evaluation_candidate",
+          name: "Candidate",
+          model_name: "Epoch 36",
+          kind: "inference",
+        },
       ]),
     }),
   );
-  await page.route("**/api/v1/comparisons", async (route) => {
+  await page.route("**/api/v1/comparisons/preflight", async (route) => {
     submitted = route.request().postDataJSON();
     await route.fulfill({
-      status: 202,
-      json: { resource_id: "comparison_new" },
+      json: {
+        comparable: false,
+        reasons: ["Ground truth differs"],
+        warnings: [],
+        rows: [],
+        common_samples: 0,
+      },
     });
   });
-  await page.route("**/api/v1/comparisons/comparison_new", (route) =>
-    route.fulfill({
-      json: {
-        status: "succeeded",
-        result: {
-          comparable: false,
-          reasons: ["Ground truth differs"],
-          rows: [],
-          ranking: [],
-          metric: "frr",
-          coverage_policy: "intersection",
-          threshold_policy: "per_evaluation",
-        },
-      },
-    }),
-  );
   await openPage(page, "Comparison");
-  await page.getByLabel("Baseline evaluation").selectOption("evaluation_base");
   await page
-    .getByRole("group", { name: "Candidate evaluations" })
-    .getByRole("checkbox")
-    .check();
+    .getByRole("button", { name: "New comparison", exact: true })
+    .click();
+  await page.getByLabel("Baseline evidence").selectOption("evaluation_base");
+  await page.getByLabel("Add candidate").selectOption("evaluation_candidate");
   await page.getByLabel("Sample coverage").selectOption("intersection");
   await page.getByLabel("Threshold policy").selectOption("per_evaluation");
-  await page.getByRole("button", { name: "Compare evaluations" }).click();
+  await page
+    .getByRole("button", { name: "Check evidence", exact: true })
+    .click();
   await expect(page.getByRole("alert")).toContainText("Ground truth differs");
-  expect(submitted).toEqual({
-    name: "Candidate vs baseline",
+  await expect(
+    page.getByRole("button", { name: "Save comparison", exact: true }),
+  ).toBeDisabled();
+  expect(submitted).toMatchObject({
     baseline_evaluation_id: "evaluation_base",
     candidate_evaluation_ids: ["evaluation_candidate"],
-    metric: "frr",
     coverage_policy: "intersection",
     threshold_policy: "per_evaluation",
+    purpose: "exploratory",
   });
+  await page.getByLabel("Sample coverage").selectOption("strict");
+  await expect(
+    page.getByRole("button", { name: "Check evidence", exact: true }),
+  ).toBeEnabled();
 });
 
 test("job details poll logs and disable cancellation after the job ends", async ({
@@ -1289,6 +1320,40 @@ test("full-result run opens evaluation, error images, CSV summaries, and downloa
     "FAR",
     "FRR",
   ]);
+  await expect(
+    report.getByRole("button", { name: "View FP images for test.csv" }),
+  ).toBeDisabled();
+  for (const outcome of ["fn", "tp"]) {
+    const request = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname.endsWith("/inference-report/rows") &&
+        url.searchParams.get("source_csv") === "test.csv" &&
+        url.searchParams.get("outcome") === outcome &&
+        url.searchParams.get("offset") === "0"
+      );
+    });
+    await report
+      .getByRole("button", {
+        name: `View ${outcome.toUpperCase()} images for test.csv`,
+      })
+      .click();
+    await request;
+    const dialog = page.getByRole("dialog", {
+      name: `${outcome.toUpperCase()} images — test.csv`,
+    });
+    await expect(dialog.getByLabel("Prediction filter")).toHaveCount(0);
+    await expect(dialog.getByRole("img")).toBeVisible();
+    await dialog
+      .getByRole("button", { name: /Missed tampering.*missed.jpg/ })
+      .click();
+    await expect(
+      dialog.getByRole("region", { name: "Image details" }),
+    ).toContainText("/images/missed.jpg");
+    await expect(dialog.getByRole("img")).toHaveCount(1);
+    await expect(dialog.locator(".report-image-grid")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  }
   const csvCells = report
     .getByRole("row")
     .filter({ hasText: "test.csv" })
@@ -1321,7 +1386,7 @@ test("full-result run opens evaluation, error images, CSV summaries, and downloa
   );
 });
 
-test("saved CLI inference opens the same full report without submitting jobs", async ({
+test("saved results excludes CLI inference without submitting jobs", async ({
   page,
 }) => {
   await mockFullReport(page);
@@ -1347,20 +1412,16 @@ test("saved CLI inference opens the same full report without submitting jobs", a
     }),
   );
   await openPage(page, "Saved results");
-  await page.getByRole("button", { name: "CLI results" }).click();
+  await expect(page.getByRole("button", { name: "CLI results" })).toHaveCount(
+    0,
+  );
   await expect(
-    page.getByRole("region", { name: "Full inference report" }),
-  ).toBeVisible();
-  await page.getByRole("tab", { name: "Evaluation", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Confusion matrix" }),
+    page.getByRole("heading", { name: "No saved results found" }),
   ).toBeVisible();
   expect(writes).toEqual([]);
 });
 
-test("saved results opens a custom output location from the API", async ({
-  page,
-}) => {
+test("saved results excludes custom inference reports", async ({ page }) => {
   await mockFullReport(page);
   await page.route("**/studio-api/v1/runs", (route) =>
     route.fulfill({ json: { items: [], roots: [], warnings: [] } }),
@@ -1386,13 +1447,9 @@ test("saved results opens a custom output location from the API", async ({
     }),
   );
   await openPage(page, "Saved results");
-  await page.getByRole("button", { name: "Custom folder report" }).click();
   await expect(
-    page.getByRole("region", { name: "Full inference report" }),
-  ).toBeVisible();
-  await expect(
-    page.getByText("Summary: 2 genuine, 69 tampered (71 total)"),
-  ).toBeVisible();
+    page.getByRole("button", { name: "Custom folder report" }),
+  ).toHaveCount(0);
 });
 
 test("inference list describes inputs, checkpoints and available result counts", async ({
@@ -1748,9 +1805,14 @@ test("saved results epoch tab switches checkpoints and splits without changing t
     "Results",
     "Dataset distribution",
     "Epoch details",
+    "Best epochs per CSV",
   ]);
   await page.getByRole("tab", { name: "Results", exact: true }).focus();
   await page.keyboard.press("End");
+  await expect(
+    page.getByRole("tab", { name: "Best epochs per CSV" }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
   await expect(page.getByRole("tab", { name: "Epoch details" })).toBeFocused();
   await expect(page.locator(".epoch-metric-grid")).toContainText("1.00%");
   const farHelp = page.getByRole("button", { name: "About FAR", exact: true });
@@ -2086,7 +2148,7 @@ test("registered checkpoint links existing jobs and opens or unlinks them", asyn
   expect(linked).toBe(false);
 });
 
-for (const kind of ["inference", "training"] as const) {
+for (const kind of ["training"] as const) {
   test(`saved ${kind} card deletes its associated job after confirmation`, async ({
     page,
   }) => {
@@ -2098,7 +2160,6 @@ for (const kind of ["inference", "training"] as const) {
       status: "completed",
       modified: "2026-10-09",
       error: "",
-      ...(kind === "inference" ? { inference_id: "inference_delete" } : {}),
     };
     const resource = {
       id: `${kind}_delete`,
@@ -2161,3 +2222,465 @@ for (const kind of ["inference", "training"] as const) {
     ).toHaveCount(0);
   });
 }
+
+test("saved comparison opens matrix, regression images, notes and persists on reload", async ({
+  page,
+}) => {
+  const values = {
+    tp: 8,
+    tn: 8,
+    fp: 1,
+    fn: 1,
+    num_samples: 18,
+    far: 0.1,
+    frr: 0.1,
+  };
+  const rows = ["base", "candidate", "candidate2"].map((id) => ({
+    evaluation_id: id,
+    name: id,
+    expected_samples: 20,
+    valid_samples: 18,
+    failed_samples: 2,
+    excluded_from_comparison: 2,
+    metrics: values,
+    original_metrics: values,
+    deltas: { frr: 0 },
+  }));
+  const detail = {
+    id: "comparison_saved",
+    name: "Production review",
+    updated_at: "v1",
+    purpose: "exploratory",
+    status: "succeeded",
+    result: {
+      comparable: true,
+      common_samples: 18,
+      metric: "frr",
+      rows,
+      ranking: [],
+      sources: [],
+      warnings: ["Path-based identity"],
+      changes: [
+        {
+          source_id: "candidate",
+          regression: 1,
+          improvement: 2,
+          both_wrong: 0,
+          both_correct: 15,
+          failure: 2,
+          excluded: 0,
+        },
+      ],
+    },
+  };
+  await page.route("**/api/v1/comparisons?**", (route) =>
+    route.fulfill({ json: collection([detail]) }),
+  );
+  await page.route("**/api/v1/comparisons/comparison_saved", async (route) => {
+    if (route.request().method() === "PATCH") {
+      const body = route.request().postDataJSON();
+      expect(body.expected_updated_at).toBe("v1");
+      detail.name = body.name;
+    }
+    await route.fulfill({ json: detail });
+  });
+  await page.route(
+    "**/api/v1/comparisons/comparison_saved/dataset-matrix?**",
+    (route) =>
+      route.fulfill({
+        json: collection([
+          {
+            source_csv: "/data/april.csv",
+            card_type: "mykadfront",
+            models: rows.map((row) => ({
+              source_id: row.evaluation_id,
+              metrics: values,
+              expected_samples: 20,
+              failed_samples: 2,
+              excluded_samples: 2,
+              deltas: { far: 0, frr: 0 },
+            })),
+          },
+        ]),
+      }),
+  );
+  const sample = {
+    sample_id: "sample1",
+    candidate_id: "candidate",
+    source_csv: "/data/april.csv",
+    ground_truth: "genuine",
+    category: "regression",
+    baseline: {
+      image_path: "/data/card.png",
+      prediction: "genuine",
+      score: 0.1,
+      threshold: 0.5,
+    },
+    candidate: {
+      image_path: "/data/card.png",
+      prediction: "tamper",
+      score: 0.8,
+      threshold: 0.5,
+    },
+  };
+  await page.route(
+    "**/api/v1/comparisons/comparison_saved/prediction-matrix?**",
+    (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      expect(params.get("source_csv")).toBe("/data/april.csv");
+      return route.fulfill({
+        json: collection([
+          {
+            ...sample,
+            predictions: {
+              base: {
+                ...sample.baseline,
+                image_candidate_id: "candidate",
+                side: "baseline",
+              },
+              candidate: {
+                ...sample.candidate,
+                image_candidate_id: "candidate",
+                side: "candidate",
+                change: "regression",
+              },
+              candidate2: {
+                ...sample.baseline,
+                image_candidate_id: "candidate2",
+                side: "candidate",
+                change: "both_correct",
+              },
+            },
+          },
+        ]),
+      });
+    },
+  );
+  await page.route("**/api/v1/comparisons/comparison_saved/image?**", (route) =>
+    route.fulfill({ status: 404, json: { detail: "Missing original" } }),
+  );
+  await openPage(page, "Comparison");
+  await page
+    .getByRole("button", { name: "Production review", exact: true })
+    .click();
+  await page
+    .getByRole("tab", { name: "Dataset comparison", exact: true })
+    .click();
+  await expect(page.getByText("april.csv", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "View predictions", exact: true })
+    .click();
+  await expect(
+    page.getByRole("tab", { name: "Side-by-side predictions", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "card.png", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Side-by-side predictions" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Original image unavailable.", { exact: false }),
+  ).toHaveCount(3);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("tab", { name: "Evidence", exact: true }).click();
+  await page.getByRole("button", { name: "Edit name and notes" }).click();
+  await page.getByLabel("Saved comparison name").fill("Reviewed production");
+  await page.getByRole("button", { name: "Save review", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Reviewed production", exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await page
+    .locator("nav")
+    .getByRole("button", { name: "Comparison", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Reviewed production", exact: true })
+    .click();
+  await expect(page.getByText("Compared on 18 common samples.")).toBeVisible();
+});
+
+test("test comparison setup excludes validation checkpoint predictions", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/comparison-sources?**", (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          id: "training:run:test:epoch_1.csv",
+          name: "Epoch 1 test",
+          model_name: "Checkpoint one",
+          kind: "training",
+          split: "test",
+        },
+        {
+          id: "training:run:test:epoch_2.csv",
+          name: "Epoch 2 test",
+          model_name: "Checkpoint two",
+          kind: "training",
+          split: "test",
+        },
+        {
+          id: "training:run:validation:epoch_1.csv",
+          name: "Epoch 1 validation",
+          model_name: "Checkpoint one",
+          kind: "training",
+          split: "validation",
+        },
+      ]),
+    }),
+  );
+  await openPage(page, "Comparison");
+  await page
+    .getByRole("button", { name: "New comparison", exact: true })
+    .click();
+  await page.getByLabel("Purpose").selectOption("test");
+  await expect(
+    page.getByLabel("Baseline evidence").locator("option"),
+  ).toHaveCount(3);
+  await expect(
+    page.getByLabel("Baseline evidence").locator("option"),
+  ).not.toContainText(["Epoch 1 validation"]);
+  await page
+    .getByLabel("Baseline evidence")
+    .selectOption("training:run:test:epoch_1.csv");
+  await page
+    .getByLabel("Add candidate")
+    .selectOption("training:run:test:epoch_2.csv");
+  await page.getByLabel("Purpose").selectOption("validation");
+  await expect(page.getByLabel("Baseline evidence")).toHaveValue("");
+  await expect(
+    page.getByLabel("Baseline evidence").locator("option"),
+  ).toHaveCount(2);
+  await expect(
+    page.getByRole("button", { name: "Check evidence", exact: true }),
+  ).toBeDisabled();
+});
+
+test("registered model opens its saved checkpoint epoch without submitting jobs", async ({
+  page,
+}) => {
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET") writes.push(request.url());
+  });
+  const run = {
+    id: "registry_run",
+    name: "Registry training",
+    kind: "training",
+    status: "completed",
+    directory: "/saved/registry",
+    modified: "2026-10-30",
+    error: "",
+  };
+  await page.route("**/api/v1/models?*", (route) =>
+    route.fulfill({
+      json: collection([
+        { ...model, checkpoint_path: "/saved/registry/epoch_61.pth" },
+      ]),
+    }),
+  );
+  await page.route("**/studio-api/v1/checkpoints", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: "checkpoint_61",
+            run_id: run.id,
+            name: "epoch_61.pth",
+            checkpoint_path: "/saved/registry/epoch_61.pth",
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/studio-api/v1/runs", (route) =>
+    route.fulfill({ json: { items: [run], roots: [], warnings: [] } }),
+  );
+  await page.route("**/studio-api/v1/runs/registry_run", (route) =>
+    route.fulfill({
+      json: { run, artifacts: [], history: [], metrics: {}, warnings: [] },
+    }),
+  );
+  await page.route("**/studio-api/v1/runs/registry_run/epochs", (route) =>
+    route.fulfill({
+      json: {
+        items: [1, 61].map((epoch) => ({
+          checkpoint: `epoch_${epoch}`,
+          epoch,
+          split: "validation",
+          metrics: {},
+          history: [],
+          datasets: [],
+          predictions: [],
+        })),
+        warnings: [],
+      },
+    }),
+  );
+  await openPage(page, "Models");
+  await page.getByRole("button", { name: model.name, exact: true }).click();
+  await expect(
+    page.getByRole("tab", { name: "Epoch details" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("Epoch checkpoint")).toHaveValue("epoch_61");
+  expect(writes).toEqual([]);
+});
+
+test("registered model reports when its saved checkpoint is unavailable", async ({
+  page,
+}) => {
+  await openPage(page, "Models");
+  await page.getByRole("button", { name: model.name, exact: true }).click();
+  await expect(
+    page.getByText("No saved training results were found for this checkpoint."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Registered checkpoints" }),
+  ).toBeVisible();
+});
+
+test("saved training without a job deletes its folder after confirmation", async ({
+  page,
+}) => {
+  const run = {
+    id: "unlinked",
+    name: `Unlinked training ${"long_run_name_".repeat(30)}`,
+    kind: "training",
+    directory: "/saved/unlinked",
+    status: "completed",
+    modified: "2026-10-09",
+    error: "",
+  };
+  let deleted = false;
+  await page.route("**/studio-api/v1/runs", (route) =>
+    route.fulfill({
+      json: { items: deleted ? [] : [run], roots: [], warnings: [] },
+    }),
+  );
+  await page.route("**/studio-api/v1/runs/unlinked", (route) => {
+    if (route.request().method() === "DELETE") {
+      deleted = true;
+      return route.fulfill({ json: { deleted: run.id } });
+    }
+    return route.fulfill({
+      json: { run, artifacts: [], history: [], metrics: {}, warnings: [] },
+    });
+  });
+  await page.route("**/api/v1/training-runs?*", (route) =>
+    route.fulfill({ json: collection([]) }),
+  );
+  await openPage(page, "Saved results");
+  await page.getByRole("button", { name: /Unlinked training/ }).click();
+  const button = page.getByRole("button", {
+    name: `Delete run ${run.name}`,
+  });
+  await expect(button).toBeEnabled();
+  for (const width of [1440, 1100, 390]) {
+    await page.setViewportSize({ width, height: 1050 });
+    await button.scrollIntoViewIfNeeded();
+    await expect(button).toBeInViewport();
+    const header = page.locator(".saved-results-detail > .card > .card-head");
+    const headerBounds = await header.boundingBox();
+    const buttonBounds = await button.boundingBox();
+    expect(headerBounds).not.toBeNull();
+    expect(buttonBounds).not.toBeNull();
+    expect(buttonBounds!.x + buttonBounds!.width).toBeLessThanOrEqual(width);
+    expect(buttonBounds!.x).toBeGreaterThanOrEqual(headerBounds!.x);
+    expect(buttonBounds!.x + buttonBounds!.width).toBeLessThanOrEqual(
+      headerBounds!.x + headerBounds!.width,
+    );
+  }
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await button.click();
+  expect(deleted).toBe(false);
+  page.once("dialog", (dialog) => {
+    expect(dialog.message()).toContain(run.directory);
+    return dialog.accept();
+  });
+  await button.click();
+  await expect(
+    page.getByRole("heading", { name: "Select a saved run" }),
+  ).toBeVisible();
+  expect(deleted).toBe(true);
+});
+
+test("job monitor filters type across pages and combines it with status", async ({
+  page,
+}) => {
+  const jobs = [
+    ...Array.from({ length: 100 }, (_, i) => ({
+      id: `training_${i}`,
+      name: `Training ${i}`,
+      kind: "training",
+      status: "succeeded",
+    })),
+    {
+      id: "gradcam_old",
+      name: "Older Grad-CAM",
+      kind: "gradcam",
+      status: "succeeded",
+    },
+    {
+      id: "gradcam_running",
+      name: "Running Grad-CAM",
+      kind: "gradcam",
+      status: "running",
+    },
+    {
+      id: "evaluation_old",
+      name: "Older evaluation",
+      kind: "evaluation",
+      status: "succeeded",
+    },
+  ];
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET") writes.push(request.url());
+  });
+  await page.route("**/api/v1/jobs?*", (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const filtered = jobs.filter(
+      (job) => !query.get("status") || job.status === query.get("status"),
+    );
+    const offset = Number(query.get("offset") || 0);
+    return route.fulfill({
+      json: {
+        items: filtered.slice(offset, offset + 100),
+        total: filtered.length,
+        limit: 100,
+        offset,
+      },
+    });
+  });
+  await openPage(page, "Job monitor");
+  await page.getByLabel("Filter jobs by type").selectOption("gradcam");
+  await expect(
+    page.getByRole("button", { name: "Older Grad-CAM", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Running Grad-CAM", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Training 0", exact: true }),
+  ).toHaveCount(0);
+  await page.getByLabel("Filter jobs by status").selectOption("running");
+  await expect(
+    page.getByRole("button", { name: "Running Grad-CAM", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Older Grad-CAM", exact: true }),
+  ).toHaveCount(0);
+  await page.getByLabel("Filter jobs by type").selectOption("evaluation");
+  await expect(
+    page.getByText("No jobs match these filters. Try another type or status."),
+  ).toBeVisible();
+  await page.getByLabel("Filter jobs by status").selectOption("");
+  await expect(
+    page.getByRole("button", { name: "Older evaluation", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Filter jobs by type").selectOption("");
+  await expect(
+    page.getByRole("button", { name: "Training 0", exact: true }),
+  ).toBeVisible();
+  expect(writes).toEqual([]);
+});

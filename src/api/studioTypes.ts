@@ -88,3 +88,12 @@ export type CardPerformance = {
   cards: ResultRow[];
   warnings: string[];
 };
+
+export type GradcamBatch = {
+  input_path: string;
+  total: number;
+  source_csv: string;
+  outcome: string;
+  card_type: string;
+  threshold: number | null;
+};

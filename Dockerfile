@@ -5,8 +5,11 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
+FROM docker:27-cli AS docker-cli
+
 FROM node:22-bookworm-slim AS reader
 WORKDIR /app
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY package.json ./
 COPY server ./server
 COPY src/api/studioTypes.ts ./src/api/studioTypes.ts

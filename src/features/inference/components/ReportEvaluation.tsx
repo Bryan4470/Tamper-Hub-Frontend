@@ -2,7 +2,13 @@ import type { InferenceReportData } from "@/api/inferenceReportTypes";
 import { Notice } from "@/components/ui/Notice";
 import { pct } from "@/utils/format";
 
-export function ReportEvaluation({ report }: { report: InferenceReportData }) {
+export function ReportEvaluation({
+  report,
+  onOpenImages,
+}: {
+  report: InferenceReportData;
+  onOpenImages: (outcome: string) => void;
+}) {
   const metrics = report.metrics;
   if (!metrics.num_samples)
     return (
@@ -46,13 +52,53 @@ export function ReportEvaluation({ report }: { report: InferenceReportData }) {
           <tbody>
             <tr>
               <th>Genuine</th>
-              <td>{metrics.tn} correct</td>
-              <td>{metrics.fp} false alarms</td>
+              <td>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={!metrics.tn}
+                  aria-label="View TN images"
+                  onClick={() => onOpenImages("tn")}
+                >
+                  {metrics.tn} correct
+                </button>
+              </td>
+              <td>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={!metrics.fp}
+                  aria-label="View FP images"
+                  onClick={() => onOpenImages("fp")}
+                >
+                  {metrics.fp} false alarms
+                </button>
+              </td>
             </tr>
             <tr>
               <th>Tampered</th>
-              <td>{metrics.fn} missed tampering</td>
-              <td>{metrics.tp} correct</td>
+              <td>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={!metrics.fn}
+                  aria-label="View FN images"
+                  onClick={() => onOpenImages("fn")}
+                >
+                  {metrics.fn} missed tampering
+                </button>
+              </td>
+              <td>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={!metrics.tp}
+                  aria-label="View TP images"
+                  onClick={() => onOpenImages("tp")}
+                >
+                  {metrics.tp} correct
+                </button>
+              </td>
             </tr>
           </tbody>
         </table>

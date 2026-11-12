@@ -9,14 +9,15 @@ import { Empty } from "@/components/ui/Empty";
 import { Field } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
 import { Status } from "@/components/ui/Status";
-import { InferenceReport } from "@/features/inference/components/InferenceReport";
 import { SavedRunResults } from "@/features/results/components/SavedRunResults";
 import { useRemote } from "@/hooks/useRemote";
 
 export function SavedResultsPage(
-  props: Pick<HubProps, "revision" | "act" | "go" | "busy">,
+  props: Pick<HubProps, "revision" | "act" | "go" | "busy" | "target">,
 ) {
-  const [selected, setSelected] = useState("");
+  const destination = new URLSearchParams(props.target);
+  const initialRun = destination.get("run") || "";
+  const [selected, setSelected] = useState(initialRun);
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -26,24 +27,9 @@ export function SavedResultsPage(
     props.revision + refresh,
     60000,
   );
-  const reports = useRemote<SavedRunList>(
-    endpoints.inferenceReport.saved,
-    { items: [], roots: [], warnings: [] },
-    props.revision + refresh,
-    60000,
-  );
-  const allRuns = [
-    ...new Map(
-      [...runs.data.items, ...reports.data.items].map((run) => [
-        run.directory,
-        run,
-      ]),
-    ).values(),
-  ].sort((a, b) => b.modified.localeCompare(a.modified));
-  const roots = [
-    ...new Set([...runs.data.roots, ...(reports.data.roots || [])]),
-  ];
-  const warnings = [...runs.data.warnings, ...(reports.data.warnings || [])];
+  const allRuns = runs.data.items.filter((run) => run.kind !== "inference");
+  const roots = runs.data.roots;
+  const warnings = runs.data.warnings;
   const selectedRun = allRuns.find((run) => run.id === selected);
   const deleteAction = selectedRun ? (
     <DeleteSavedRunButton
@@ -68,7 +54,7 @@ export function SavedResultsPage(
     <div className="saved-results-workspace">
       <Card
         title="Saved Studio runs"
-        subtitle="Browse existing training and inference results. Select a run to inspect its saved data."
+        subtitle="Browse existing training results. Select a run to inspect its saved data."
         action={
           <button
             className="secondary"
@@ -79,7 +65,6 @@ export function SavedResultsPage(
         }
       >
         <Notice error>{runs.error}</Notice>
-        <Notice error>{reports.error}</Notice>
         {warnings.length > 0 && (
           <details className="inner-details">
             <summary>
@@ -102,10 +87,9 @@ export function SavedResultsPage(
           </Field>
           <Field label="Run type">
             <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              <option value="">All runs</option>
+              <option value="">All training runs</option>
               <option value="training">Training</option>
               <option value="training-legacy">Training (legacy)</option>
-              <option value="inference">Inference</option>
             </select>
           </Field>
         </div>
@@ -166,29 +150,23 @@ export function SavedResultsPage(
         )}
       </Card>
       <div className="saved-results-detail">
-        {selectedRun?.inference_id ? (
-          <Card title={selectedRun.name} action={deleteAction}>
-            <InferenceReport
-              go={props.go}
-              source={{ runId: selectedRun.inference_id }}
-              act={props.act}
-              revision={props.revision + refresh}
-            />
-          </Card>
-        ) : selected ? (
+        {selectedRun ? (
           <SavedRunResults
             action={deleteAction}
             go={props.go}
             key={selected}
             selected={selected}
+            initialCheckpoint={
+              selected === initialRun ? destination.get("checkpoint") || "" : ""
+            }
             revision={props.revision + refresh}
             act={props.act}
           />
         ) : (
           <Card title="Run results">
             <Empty title="Select a saved run">
-              Choose a training or inference run to explore its metrics, charts,
-              and prediction files.
+              Choose a training run to explore its metrics, charts, and
+              prediction files.
             </Empty>
           </Card>
         )}

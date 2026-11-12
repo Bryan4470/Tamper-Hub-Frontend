@@ -1,6 +1,4 @@
 import { useState } from "react";
-import { endpoints } from "@/api/endpoints";
-import { emptyPage, type Page } from "@/api/types";
 import type { HubProps } from "@/app/types";
 import { Table } from "@/components/data-display/Table";
 import { Card } from "@/components/ui/Card";
@@ -9,45 +7,66 @@ import { Notice } from "@/components/ui/Notice";
 import { Status } from "@/components/ui/Status";
 import { JobName } from "@/features/jobs/components/JobName";
 import { JobDetails } from "@/features/jobs/components/JobDetails";
-import { useRemote } from "@/hooks/useRemote";
+import { useJobs } from "@/hooks/useJobs";
 import { pct, short } from "@/utils/format";
 
 export function JobsPage(props: HubProps) {
   const [filter, setFilter] = useState(""),
     [selected, setSelected] = useState(props.target);
-  const jobs = useRemote<Page>(
-    endpoints.jobs.list(filter),
-    emptyPage,
-    props.revision,
-  );
+  const [kind, setKind] = useState("");
+  const jobs = useJobs(filter, kind, props.revision);
 
   return (
     <div className="workspace-grid jobs-workspace">
       <Card
         title="All jobs"
         action={
-          <select
-            aria-label="Filter jobs by status"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
-            <option value="">All statuses</option>
-            {[
-              "queued",
-              "preparing",
-              "running",
-              "succeeded",
-              "failed",
-              "cancelled",
-              "interrupted",
-            ].map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
+          <div className="results-filters">
+            <select
+              aria-label="Filter jobs by type"
+              value={kind}
+              onChange={(event) => setKind(event.target.value)}
+            >
+              <option value="">All job types</option>
+              {[
+                ["training", "Training"],
+                ["inference", "Inference"],
+                ["gradcam", "Grad-CAM"],
+                ["evaluation", "Evaluation"],
+                ["sweep", "Threshold sweep"],
+                ["comparison", "Comparison"],
+                ["prediction", "Prediction"],
+              ].map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter jobs by status"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="">All statuses</option>
+              {[
+                "queued",
+                "preparing",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled",
+                "interrupted",
+              ].map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+          </div>
         }
       >
         <Notice error>{jobs.error}</Notice>
-        {jobs.data.items.length ? (
+        {jobs.loading ? (
+          <p role="status">Loading jobs…</p>
+        ) : jobs.data.items.length ? (
           <Table
             rows={jobs.data.items}
             selected={selected}
@@ -90,8 +109,9 @@ export function JobsPage(props: HubProps) {
           />
         ) : (
           <Empty title="No jobs to show">
-            Submitted work appears here and continues after you close the
-            browser.
+            {kind || filter
+              ? "No jobs match these filters. Try another type or status."
+              : "Submitted work appears here and continues after you close the browser."}
           </Empty>
         )}
       </Card>
