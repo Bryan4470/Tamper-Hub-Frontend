@@ -83,7 +83,7 @@ export function NotebookPage({ go }: Pick<HubProps, "go">) {
         <CreateNotebookItem
           onClose={() => setAdding(false)}
           onCreated={(item) => {
-            setItems((value) => [...value, item]);
+            setItems((value) => [item, ...value]);
             setAdding(false);
           }}
         />

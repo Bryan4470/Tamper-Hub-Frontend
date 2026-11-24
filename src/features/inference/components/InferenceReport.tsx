@@ -201,18 +201,21 @@ export function InferenceReport({
               rows={data.per_csv}
               columns={[
                 { key: "csv", label: "Input CSV" },
-                { key: "num_samples", label: "Evaluated" },
-                ...["fp", "fn", "tp", "tn"].map((key) => ({
+                ...["num_samples", "fp", "fn", "tp", "tn"].map((key) => ({
                   key,
-                  label: key.toUpperCase(),
+                  label:
+                    key === "num_samples" ? "Evaluated" : key.toUpperCase(),
                   render: (row: Record<string, string | number | null>) => (
                     <button
                       type="button"
                       className="text-button"
                       disabled={!Number(row[key])}
-                      aria-label={`View ${key.toUpperCase()} images for ${row.csv}`}
+                      aria-label={`View ${key === "num_samples" ? "EVALUATED" : key.toUpperCase()} images for ${row.csv}`}
                       onClick={() =>
-                        setImages({ outcome: key, csv: String(row.csv ?? "") })
+                        setImages({
+                          outcome: key === "num_samples" ? "evaluated" : key,
+                          csv: String(row.csv ?? ""),
+                        })
                       }
                     >
                       {row[key] ?? "N/A"}

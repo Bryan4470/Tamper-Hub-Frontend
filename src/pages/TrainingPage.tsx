@@ -32,7 +32,6 @@ export function TrainingPage(props: HubProps) {
       <div className="workspace-grid training-workspace">
         <div>
           <TrainingForm {...props} onCreated={setSelected} />
-          <TrainingImportForm {...props} onImported={setSelected} />
         </div>
         <div>
           <Card
@@ -72,6 +71,7 @@ export function TrainingPage(props: HubProps) {
             )}
           </Card>
           {selected && <TrainingRunDetails {...props} selected={selected} />}
+          <TrainingImportForm {...props} onImported={setSelected} />
         </div>
       </div>
     </>

@@ -671,3 +671,43 @@ test("deletes only the selected unlinked training folder after verification", as
     ["keep"],
   );
 });
+
+test("checkpoint score distributions read full gzip artifacts and discover explicit training scores", async (t) => {
+  const { put, reader } = await fixture(t);
+  await put("checkpoints/run/config.yaml", "{}");
+  const csv =
+    "checkpoint,split,card_type,ground_truth,prob_tampered\n" +
+    Array.from(
+      { length: 250 },
+      () => "epoch_2,val,mykadfront,genuine,0.2",
+    ).join("\n") +
+    "\nepoch_2,val,mykadfront,tamper,0.8\n";
+  await put(
+    "checkpoints/run/val_eval_results/predictions/epoch_2.csv.gz",
+    gzipSync(csv),
+  );
+  await put(
+    "checkpoints/run/train_eval_results/predictions/epoch_2.csv",
+    "checkpoint,split,card_type,ground_truth,prob_tampered\nepoch_2,train,mykadfront,genuine,0.1\n",
+  );
+  const run = (await reader.list()).items[0];
+  const detail = await reader.detail(run.id);
+  const validation = detail.artifacts.find(
+    (item) => item.split === "validation" && item.kind === "predictions",
+  )!;
+  const training = detail.artifacts.find(
+    (item) => item.split === "training" && item.kind === "predictions",
+  )!;
+  assert.equal(
+    (await reader.scoreDistribution(run.id, validation.id)).evaluated,
+    251,
+  );
+  assert.equal(
+    (await reader.scoreDistribution(run.id, training.id)).evaluated,
+    1,
+  );
+  await assert.rejects(
+    () => reader.scoreDistribution(run.id, "missing"),
+    /not found/,
+  );
+});

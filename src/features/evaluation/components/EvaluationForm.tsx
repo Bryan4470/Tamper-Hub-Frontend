@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/Card";
 import { Field } from "@/components/ui/Field";
 import { HelpHint } from "@/components/ui/HelpHint";
 import { PredictionImportForm } from "@/features/evaluation/components/PredictionImportForm";
+import { ScoreDistributionPanel } from "@/features/evaluation/components/ScoreDistributionPanel";
 import { ThresholdSweepResults } from "@/features/evaluation/components/ThresholdSweepResults";
 import { useRemote } from "@/hooks/useRemote";
 
@@ -25,6 +26,13 @@ export function EvaluationForm(
     10000,
   );
 
+  const runs = useRemote<Page>(
+    endpoints.inference.list(1000),
+    emptyPage,
+    props.revision,
+    10000,
+  );
+
   const [model, setModel] = useState(""),
     [ids, setIds] = useState<string[]>([]),
     [gt, setGt] = useState<string[]>([]);
@@ -32,6 +40,10 @@ export function EvaluationForm(
     [back, setBack] = useState(0.5),
     [far, setFar] = useState(0.002),
     [name, setName] = useState("Benchmark evaluation");
+
+  const [extraThresholds, setExtraThresholds] = useState<
+    Record<string, number>
+  >({});
 
   const [sweepId, setSweepId] = useState(
     props.target.startsWith("sweep_") ? props.target : "",
@@ -44,7 +56,16 @@ export function EvaluationForm(
     .filter((a) => a.model_id === selectedModel)
     .map((a) => ({
       ...a,
-      name: `${props.datasets.find((d) => d.id === a.dataset_id)?.name || "Prediction"} · ${a.filename.slice(0, 12)}`,
+      name:
+        runs.data.items.find((run) => run.id === a.inference_run_id)?.name ||
+        a.name ||
+        `${props.datasets.find((d) => d.id === a.dataset_id)?.name || "Imported predictions"} · ${a.filename || a.id}`,
+      description: [
+        props.datasets.find((d) => d.id === a.dataset_id)?.name,
+        a.filename,
+      ]
+        .filter(Boolean)
+        .join(" · "),
     }));
   useEffect(() => {
     if (!props.target.startsWith("artifact_") || !predictions.length) return;
@@ -67,6 +88,20 @@ export function EvaluationForm(
     const thresholds = props.models.find((m) => m.id === id)?.thresholds || {};
     setFront(thresholds.mykadfront ?? 0.5);
     setBack(thresholds.mykadback ?? thresholds.mykadfront ?? 0.5);
+    setExtraThresholds(
+      Object.fromEntries(
+        ["mykadfront_2026", "mykadback_2026"]
+          .filter((card) => thresholds[card] !== undefined)
+          .map((card) => [card, thresholds[card]]),
+      ),
+    );
+  }
+  function applyThreshold(card: string, value: number) {
+    if (card === "mykadfront") setFront(value);
+    else if (card === "mykadback") setBack(value);
+    else if (card === "mykadfront_2026" || card === "mykadback_2026") {
+      setExtraThresholds((current) => ({ ...current, [card]: value }));
+    }
   }
   function start(e: FormEvent) {
     e.preventDefault();
@@ -75,7 +110,7 @@ export function EvaluationForm(
         name,
         prediction_artifact_ids: ids,
         ground_truth_dataset_ids: gt,
-        thresholds: { mykadfront: front, mykadback: back },
+        thresholds: { mykadfront: front, mykadback: back, ...extraThresholds },
       });
       props.onCreated(saved.resource_id);
     }, "Evaluation queued on the CPU worker.");
@@ -141,6 +176,21 @@ export function EvaluationForm(
             selected={ids}
             onChange={setIds}
           />
+          <p className="muted">
+            Only registered prediction CSVs for the selected model checkpoint
+            are shown. For a missing run, select its checkpoint or import its
+            saved prediction CSV below.
+          </p>
+          {(artifacts.error || runs.error) && (
+            <p role="alert">{artifacts.error || runs.error}</p>
+          )}
+          <ScoreDistributionPanel
+            revision={props.revision}
+            modelId={selectedModel}
+            artifactIds={ids}
+            groundTruthIds={gt}
+            onApply={applyThreshold}
+          />
           <div className="form-grid three">
             <Field label="MyKad front threshold">
               <input
@@ -179,6 +229,25 @@ export function EvaluationForm(
               />
             </Field>
           </div>
+          {Object.keys(extraThresholds).length > 0 && (
+            <div className="form-grid">
+              {Object.entries(extraThresholds).map(([card, value]) => (
+                <Field key={card} label={`${card} threshold`}>
+                  <input
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="any"
+                    required
+                    value={value}
+                    onChange={(event) =>
+                      applyThreshold(card, Number(event.target.value))
+                    }
+                  />
+                </Field>
+              ))}
+            </div>
+          )}
           <details className="inner-details">
             <summary>Override ground truth (optional)</summary>
             <Picker
@@ -241,9 +310,7 @@ export function EvaluationForm(
         revision={props.revision}
         sweepId={sweepId}
         onSelect={setSweepId}
-        onApply={(card, value) =>
-          card === "mykadfront" ? setFront(value) : setBack(value)
-        }
+        onApply={applyThreshold}
       />
     </>
   );

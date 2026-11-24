@@ -1,3 +1,4 @@
+import { TrainingScoreDistribution } from "@/features/results/components/TrainingScoreDistribution";
 import { BestCsvEpochResults } from "@/features/results/components/BestCsvEpochResults";
 import { TrainingOverview } from "@/features/results/components/TrainingOverview";
 import { useId, useState, type ReactNode } from "react";
@@ -45,6 +46,7 @@ export function SavedRunResults({
     "Dataset distribution",
     "Epoch details",
     "Best epochs per CSV",
+    "Score distributions",
   ];
   const [split, setSplit] = useState("");
   const [epochSplit, setEpochSplit] = useState<string | null>(null);
@@ -132,7 +134,15 @@ export function SavedRunResults({
             id={`${tabId}-panel`}
             aria-labelledby={`${tabId}-${tabs.indexOf(tab)}`}
           >
-            {tab === "Overview" ? (
+            {tab === "Score distributions" ? (
+              <TrainingScoreDistribution
+                key={selected}
+                runId={selected}
+                artifacts={data.artifacts}
+                revision={revision}
+                initialCheckpoint={checkpoint}
+              />
+            ) : tab === "Overview" ? (
               <TrainingOverview
                 directory={data.run.directory}
                 history={data.history}

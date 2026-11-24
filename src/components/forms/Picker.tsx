@@ -35,9 +35,10 @@ export function Picker({
               <span>
                 {item.name || item.filename || short(item.id)}
                 <small>
-                  {item.rows !== undefined
-                    ? `${number(item.rows)} samples`
-                    : short(item.id)}
+                  {item.description ||
+                    (item.rows !== undefined
+                      ? `${number(item.rows)} samples`
+                      : short(item.id))}
                 </small>
               </span>
             </label>

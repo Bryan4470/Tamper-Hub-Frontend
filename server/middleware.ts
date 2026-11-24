@@ -270,7 +270,7 @@ export function studioMiddleware(
         return;
       }
       const match =
-        /^\/studio-api\/v1\/runs\/([a-f0-9]{24})(?:\/(table|download|distribution|epochs|performance|image))?$/.exec(
+        /^\/studio-api\/v1\/runs\/([a-f0-9]{24})(?:\/(table|download|distribution|score-distribution|epochs|performance|image))?$/.exec(
           url.pathname,
         );
       if (!match) {
@@ -291,6 +291,10 @@ export function studioMiddleware(
         return;
       }
       const artifact = url.searchParams.get("artifact") || "";
+      if (action === "score-distribution") {
+        json(200, await reader.scoreDistribution(id, artifact));
+        return;
+      }
       if (action === "performance") {
         json(200, await reader.performance(id, artifact));
         return;

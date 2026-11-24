@@ -1,3 +1,4 @@
+import { TrainingScoreExplorer } from "@/features/evaluation/components/TrainingScoreExplorer";
 import { useState } from "react";
 import { endpoints } from "@/api/endpoints";
 import { emptyPage, type Page } from "@/api/types";
@@ -22,49 +23,52 @@ export function EvaluationPage(props: HubProps) {
   );
 
   return (
-    <div className="workspace-grid evaluation-workspace">
-      <div>
-        <EvaluationForm {...props} onCreated={setSelected} />
+    <>
+      <TrainingScoreExplorer revision={props.revision} models={props.models} />
+      <div className="workspace-grid evaluation-workspace">
+        <div>
+          <EvaluationForm {...props} onCreated={setSelected} />
+        </div>
+        <div>
+          <Card title="Saved evaluations">
+            {evaluations.data.items.length ? (
+              <Table
+                rows={evaluations.data.items}
+                selected={selected}
+                onRow={(r) => setSelected(r.id)}
+                columns={[
+                  { key: "name", label: "Evaluation" },
+                  {
+                    key: "status",
+                    label: "Status",
+                    render: (r) => <Status value={r.status} />,
+                  },
+                  {
+                    key: "far",
+                    label: "FAR",
+                    render: (r) => pct(r.result?.metrics?.far),
+                  },
+                  {
+                    key: "frr",
+                    label: "FRR",
+                    render: (r) => pct(r.result?.metrics?.frr),
+                  },
+                  {
+                    key: "samples",
+                    label: "Scored samples",
+                    render: (r) => number(r.result?.metrics?.num_samples),
+                  },
+                ]}
+              />
+            ) : (
+              <Empty title="No evaluations yet">
+                Generate or import predictions, then evaluate them here.
+              </Empty>
+            )}
+          </Card>
+          {selected && <EvaluationResults {...props} selected={selected} />}
+        </div>
       </div>
-      <div>
-        <Card title="Saved evaluations">
-          {evaluations.data.items.length ? (
-            <Table
-              rows={evaluations.data.items}
-              selected={selected}
-              onRow={(r) => setSelected(r.id)}
-              columns={[
-                { key: "name", label: "Evaluation" },
-                {
-                  key: "status",
-                  label: "Status",
-                  render: (r) => <Status value={r.status} />,
-                },
-                {
-                  key: "far",
-                  label: "FAR",
-                  render: (r) => pct(r.result?.metrics?.far),
-                },
-                {
-                  key: "frr",
-                  label: "FRR",
-                  render: (r) => pct(r.result?.metrics?.frr),
-                },
-                {
-                  key: "samples",
-                  label: "Scored samples",
-                  render: (r) => number(r.result?.metrics?.num_samples),
-                },
-              ]}
-            />
-          ) : (
-            <Empty title="No evaluations yet">
-              Generate or import predictions, then evaluate them here.
-            </Empty>
-          )}
-        </Card>
-        {selected && <EvaluationResults {...props} selected={selected} />}
-      </div>
-    </div>
+    </>
   );
 }

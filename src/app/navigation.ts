@@ -10,7 +10,7 @@ export const navigation: [PageName, string, string][] = [
   ["comparison", "Comparison", "⇄"],
   ["models", "Models", "▣"],
   ["datasets", "Datasets", "▦"],
-  ["csv-export", "CSV export", "▦"],
+  // CSV export is temporarily hidden; keep its implementation for re-enabling.
   ["jobs", "Job monitor", "≡"],
   ["notebook", "Notebook", "▤"],
 ];

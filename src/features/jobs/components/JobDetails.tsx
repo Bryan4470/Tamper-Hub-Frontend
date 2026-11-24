@@ -98,6 +98,24 @@ export function JobDetails(
         <span>{details.data.phase}</span>
         <span>{pct(details.data.progress)}</span>
       </div>
+      <dl className="review-list">
+        {[
+          ["Created", details.data.created_at],
+          ["Started", details.data.started_at],
+          ["Finished", details.data.finished_at],
+        ].map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>
+              {value ? (
+                <time dateTime={value}>{new Date(value).toLocaleString()}</time>
+              ) : (
+                "—"
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
       <p className="muted">
         Delete permanently removes this job’s results, checkpoints, and logs.
         Shared datasets and source images are kept. Cancel active jobs first.

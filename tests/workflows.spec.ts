@@ -142,6 +142,29 @@ test("saved collections show their assigned CSVs when selected", async ({
 test("training preflight and submission use the same form values", async ({
   page,
 }) => {
+  await page.route("**/api/v1/dataset-sources", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { path: "/data/train.csv", role: "train", configured: true },
+          { path: "/data/val.csv", role: "val", configured: true },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/v1/datasets?**", (route) =>
+    route.fulfill({
+      json: collection([
+        dataset,
+        {
+          ...dataset,
+          id: "dataset_val",
+          source_path: "/data/val.csv",
+          dataset_role: "val",
+        },
+      ]),
+    }),
+  );
   let preflight: unknown;
   let submitted: unknown;
   await page.route("**/api/v1/training/validate", async (route) => {
@@ -246,7 +269,7 @@ test("training preflight and submission use the same form values", async ({
     output_root: "/mnt5/dataset/tamper/custom-training",
     config_id: "config.yaml",
     train_dataset_ids: [dataset.id],
-    validation_dataset_ids: [],
+    validation_dataset_ids: ["dataset_val"],
     test_dataset_ids: [],
     device: "cpu",
     config_yaml: configYaml,
@@ -265,11 +288,14 @@ test("training defaults to the dataset collection selected by config.yaml", asyn
   await page.route("**/api/v1/dataset-sources", (route) =>
     route.fulfill({
       json: {
-        items: configuredPaths.map((path) => ({
-          path,
-          role: "train",
-          configured: true,
-        })),
+        items: [
+          { path: "/data/val.csv", role: "val", configured: true },
+          ...configuredPaths.map((path) => ({
+            path,
+            role: "train",
+            configured: true,
+          })),
+        ],
         root_dir: "/data",
         test_dir: "/data/test",
       },
@@ -1323,7 +1349,7 @@ test("full-result run opens evaluation, error images, CSV summaries, and downloa
   await expect(
     report.getByRole("button", { name: "View FP images for test.csv" }),
   ).toBeDisabled();
-  for (const outcome of ["fn", "tp"]) {
+  for (const outcome of ["fn", "tp", "evaluated"]) {
     const request = page.waitForRequest((request) => {
       const url = new URL(request.url());
       return (
@@ -1806,9 +1832,14 @@ test("saved results epoch tab switches checkpoints and splits without changing t
     "Dataset distribution",
     "Epoch details",
     "Best epochs per CSV",
+    "Score distributions",
   ]);
   await page.getByRole("tab", { name: "Results", exact: true }).focus();
   await page.keyboard.press("End");
+  await expect(
+    page.getByRole("tab", { name: "Score distributions" }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
   await expect(
     page.getByRole("tab", { name: "Best epochs per CSV" }),
   ).toBeFocused();
@@ -2683,4 +2714,112 @@ test("job monitor filters type across pages and combines it with status", async 
     page.getByRole("button", { name: "Training 0", exact: true }),
   ).toBeVisible();
   expect(writes).toEqual([]);
+});
+
+test("model editing opens visibly above a long registry and saves changes", async ({
+  page,
+}) => {
+  const models = Array.from({ length: 40 }, (_, index) => ({
+    id: `model_${index}`,
+    name: `Checkpoint ${index}`,
+    remark: "Original remark",
+  }));
+  await page.route("**/api/v1/models?*", (route) =>
+    route.fulfill({ json: collection(models) }),
+  );
+  await page.route("**/api/v1/models/model_0", async (route) => {
+    expect(route.request().method()).toBe("PATCH");
+    expect(route.request().postDataJSON()).toEqual({
+      name: "Updated checkpoint",
+      remark: "Updated remark",
+    });
+    models[0] = { ...models[0], ...route.request().postDataJSON() };
+    await route.fulfill({ json: models[0] });
+  });
+  await openPage(page, "Models");
+  await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Edit registered model" });
+  await expect(dialog).toBeInViewport();
+  await expect(dialog.getByLabel("Model name", { exact: true })).toHaveValue(
+    "Checkpoint 0",
+  );
+  await dialog
+    .getByLabel("Model name", { exact: true })
+    .fill("Updated checkpoint");
+  await dialog.getByLabel("Remark", { exact: true }).fill("Updated remark");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Updated checkpoint", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+});
+
+test("prediction picker uses run names and filters by model checkpoint", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/models?**", (route) =>
+    route.fulfill({
+      json: collection([model, { id: "model_two", name: "Second checkpoint" }]),
+    }),
+  );
+  await page.route("**/api/v1/inference-runs?**", (route) =>
+    route.fulfill({
+      json: collection([
+        { id: "inference_one", name: "Internal test run" },
+        { id: "inference_two", name: "Other checkpoint run" },
+      ]),
+    }),
+  );
+  await page.route("**/api/v1/artifacts?**", (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          id: "artifact_one",
+          kind: "predictions",
+          model_id: model.id,
+          inference_run_id: "inference_one",
+          filename: "inference_out.csv",
+        },
+        {
+          id: "artifact_two",
+          kind: "predictions",
+          model_id: "model_two",
+          inference_run_id: "inference_two",
+          filename: "inference_out.csv",
+        },
+        {
+          id: "artifact_import",
+          kind: "predictions",
+          model_id: model.id,
+          dataset_id: dataset.id,
+          filename: "imported.csv",
+        },
+      ]),
+    }),
+  );
+  await openPage(page, "Evaluation");
+  const picker = page.getByRole("group", { name: "Prediction artifacts" });
+  await expect(
+    picker.getByRole("checkbox", { name: "Internal test run" }),
+  ).toBeVisible();
+  await expect(
+    picker.getByRole("checkbox", { name: /Validation cards · imported.csv/ }),
+  ).toBeVisible();
+  await expect(
+    picker.getByRole("checkbox", { name: /Other checkpoint run/ }),
+  ).toHaveCount(0);
+  await picker.getByRole("checkbox", { name: "Internal test run" }).check();
+  await page
+    .getByRole("combobox", { name: "Model checkpoint", exact: true })
+    .selectOption("model_two");
+  await expect(
+    picker.getByRole("checkbox", { name: /Other checkpoint run/ }),
+  ).toBeVisible();
+  await expect(
+    picker.getByRole("checkbox", { name: /Internal test run/ }),
+  ).toHaveCount(0);
+  await expect(picker).toContainText("0 selected");
 });

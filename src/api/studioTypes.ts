@@ -97,3 +97,13 @@ export type GradcamBatch = {
   card_type: string;
   threshold: number | null;
 };
+
+export type SavedScoreDistribution = {
+  checkpoint: string;
+  split: string;
+  total: number;
+  evaluated: number;
+  excluded: number;
+  mismatched: number;
+  cards: Record<string, { score: number; genuine: number; tamper: number }[]>;
+};

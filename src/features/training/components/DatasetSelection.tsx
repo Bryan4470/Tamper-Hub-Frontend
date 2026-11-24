@@ -7,7 +7,7 @@ export type DatasetSource = {
   name?: string;
   path: string;
   relative_path?: string;
-  role: "train" | "test";
+  role: "train" | "val" | "test";
   card_type?: string;
   default_label?: string | null;
   rows?: number;
@@ -42,7 +42,7 @@ export function DatasetSelection({
     );
   }, [query, sources]);
 
-  const summary = (role: "train" | "test") => {
+  const summary = (role: "train" | "val" | "test") => {
     const items = sources.filter(
       (source) => source.role === role && active.includes(source.path),
     );
@@ -81,7 +81,7 @@ export function DatasetSelection({
     );
   }
 
-  function sourceGroups(role: "train" | "test") {
+  function sourceGroups(role: "train" | "val" | "test") {
     const groups = new Map<string, Map<string, DatasetSource[]>>();
     for (const source of filtered.filter((item) => item.role === role)) {
       const folders = (source.relative_path || source.path)
@@ -141,7 +141,8 @@ export function DatasetSelection({
               Recommended · automatically follows the selected template
             </small>
             <em>
-              Training: {summary("train")} · Testing: {summary("test")}
+              Training: {summary("train")} · Validation: {summary("val")} ·
+              Testing: {summary("test")}
             </em>
           </span>
         </label>
@@ -155,10 +156,12 @@ export function DatasetSelection({
           <span>
             <strong>Custom selection</strong>
             <small>
-              Choose the training and testing CSV files for this run
+              Choose the training, validation, and testing CSV files for this
+              run
             </small>
             <em>
-              Training: {summary("train")} · Testing: {summary("test")}
+              Training: {summary("train")} · Validation: {summary("val")} ·
+              Testing: {summary("test")}
             </em>
           </span>
         </label>
@@ -167,16 +170,20 @@ export function DatasetSelection({
         <details className="disclosure configured-csvs">
           <summary>View CSVs from config ({configured.length})</summary>
           <p className="muted">
-            CSVs marked as configured by the server’s config.yaml. Expand each
+            CSVs selected by the chosen configuration template. Expand each
             group to review the file paths and sample counts.
           </p>
-          <div className="two-columns">
-            {(["train", "test"] as const).map((role) => {
+          <div className="split-source-columns">
+            {(["train", "val", "test"] as const).map((role) => {
               const items = configured.filter((source) => source.role === role);
               return (
                 <details className="inner-details" key={role} open>
                   <summary>
-                    {role === "train" ? "Training CSVs" : "Testing CSVs"}
+                    {role === "train"
+                      ? "Training CSVs"
+                      : role === "val"
+                        ? "Validation CSVs"
+                        : "Testing CSVs"}
                     {" · "}
                     {summary(role)}
                   </summary>
@@ -218,11 +225,15 @@ export function DatasetSelection({
               placeholder="Search filename or folder"
             />
           </Field>
-          <div className="two-columns">
-            {(["train", "test"] as const).map((role) => (
+          <div className="split-source-columns">
+            {(["train", "val", "test"] as const).map((role) => (
               <fieldset className="picker" key={role}>
                 <legend>
-                  {role === "train" ? "Training CSVs" : "Testing CSVs"}{" "}
+                  {role === "train"
+                    ? "Training CSVs"
+                    : role === "val"
+                      ? "Validation CSVs"
+                      : "Testing CSVs"}{" "}
                   <span>
                     {
                       filtered.filter(

@@ -1,3 +1,4 @@
+import { readScoreDistribution } from "./scoreDistribution.ts";
 import { deleteRunDirectory } from "./deleteRunDirectory.ts";
 import { saveGradcamBatch } from "./gradcamBatch.ts";
 import {
@@ -352,6 +353,7 @@ export function createStudioReader(roots: Roots) {
     if (await exists(join(run.directory, "logs/training_log.csv")))
       add("logs/training_log.csv", "training", "history", "Epoch history");
     for (const [split, folder] of [
+      ["training", "train_eval_results"],
       ["validation", "val_eval_results"],
       ["test", "eval_results"],
       ["inference", "."],
@@ -899,6 +901,29 @@ export function createStudioReader(roots: Roots) {
     return cardPerformance(rowsFor(run, artifact), checkpoint, artifact.split);
   }
 
+  async function scoreDistribution(id: string, artifactId: string) {
+    const run = await runById(id);
+    if (run.kind === "inference") throw new Error("Select a training run");
+    const artifact = (await artifacts(run)).find(
+      (item) =>
+        item.id === artifactId &&
+        item.kind === "predictions" &&
+        ["training", "validation", "test"].includes(item.split),
+    );
+    if (!artifact)
+      throw new Error(
+        "Saved checkpoint prediction scores not found. Refresh the run.",
+      );
+    const checkpoint = checkpointName(
+      basename(artifact.filename).replace(/\.csv(\.gz)?$/, ""),
+    );
+    return readScoreDistribution(
+      rowsFor(run, artifact),
+      checkpoint,
+      artifact.split,
+    );
+  }
+
   async function distribution(id: string) {
     const run = await runById(id);
     return readDatasetDistribution(run.directory, safe);
@@ -914,6 +939,7 @@ export function createStudioReader(roots: Roots) {
     downloadPath,
     predictionImage,
     distribution,
+    scoreDistribution,
     epochs,
     performance,
   };

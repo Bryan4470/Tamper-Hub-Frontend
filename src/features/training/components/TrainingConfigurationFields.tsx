@@ -111,21 +111,6 @@ export function TrainingConfigurationFields({
             />
           </Field>
           <Field
-            label="Validation split"
-            hint="Share of training data reserved for validation."
-          >
-            <input
-              type="number"
-              min="0.01"
-              max="0.99"
-              step="0.01"
-              value={numeric("data.val_split", 0.2)}
-              onChange={(event) =>
-                onChange("data.val_split", Number(event.target.value))
-              }
-            />
-          </Field>
-          <Field
             label="Gradient accumulation"
             hint="Combine steps before updating model weights."
           >

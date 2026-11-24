@@ -102,7 +102,7 @@ export function createNotebookItemsStore(root = dirname(notebookPath())) {
           revision: randomUUID(),
           attachments: [],
         };
-        data.items.push(valueItem);
+        data.items.unshift(valueItem);
         return valueItem;
       });
     },

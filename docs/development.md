@@ -665,3 +665,112 @@ The Docker reader also mounts `/mnt3` and `/mnt5` read-only for CSV image
 previews, including client-issue folders and original routine-data paths.
 Existing narrower writable mounts for exports and notebook files are preserved.
 Set `TAMPER_STUDIO_IMAGE_ROOTS` to a colon-separated list to override image access.
+
+### Checkpoint score distributions and FRR selection
+
+Evaluation now places **Score distribution & threshold selection** beneath the
+checkpoint/prediction selectors, above the threshold fields. Select registered
+checkpoint prediction artifacts to load ground-truth genuine/tampered histograms
+per card type. Ground-truth overrides also reload the chart. The chart normalizes
+each class independently; its metrics and recommendation use all eligible exact
+scores, not histogram bins or a paginated prediction subset.
+
+The operations backend must include `POST /api/v1/evaluations/score-distribution`
+from the matching `feat/checkpoint-score-distribution` branch. Restart the API
+process after updating it. This authenticated read-only endpoint accepts
+`model_id`, `prediction_artifact_ids`, and `ground_truth_dataset_ids`. It reuses
+`load_predictions` for checkpoint consistency, overrides, completeness checks,
+deduplication, and eligibility diagnostics, then returns sorted exact score counts
+per card type. It neither creates jobs nor runs inference. The shared HTTP client
+supplies bearer authentication; changing selections aborts stale requests.
+
+Enter **Maximum acceptable FRR (%)**, preview the recommendation, and apply the
+preview threshold to the evaluation form. Recommendations find the lowest
+attainable threshold in [0, 1] satisfying the observed FRR budget, maximizing
+empirical tamper detection. Rejection uses `score >= threshold`; tied scores move
+together, and cutoffs immediately above a score retain their full floating-point
+precision. Genuine scores at 1 can make a budget unattainable. Both classes are
+required for recommendations; missing denominators display N/A. Small-sample
+uncertainty is not modeled: calibrate on validation data and verify on held-out
+test data. Applying updates only this evaluation form, not checkpoint defaults.
+The existing FAR-constrained queued sweep remains available separately.
+
+Checks: `npx playwright test tests/score-distribution.spec.ts` (all backend calls
+mocked), and in the backend repository
+`python -m pytest api/tests/test_score_distribution.py -q` (temporary fixtures;
+no training or real inference).
+
+Training-run score distributions are also available at the top of **Evaluation**
+and in **Saved results → training run → Score distributions**. These read saved
+checkpoint artifacts directly through the results reader, without registering a
+model or importing inference outputs. `GET /studio-api/v1/runs/:id/score-distribution?artifact=:artifact`
+streams the full selected CSV/gzip file, groups exact scores by ground-truth class
+and card type, and excludes failed, invalid, unlabeled, or checkpoint/split-mismatched
+rows. Selection is training run → checkpoint → Training/Validation/Test split.
+
+Validation predictions come from `val_eval_results/predictions`, test predictions
+from `eval_results/predictions`, and explicitly saved training predictions from
+`train_eval_results/predictions`. The current trainer writes validation/test
+predictions only; its train metrics and `dataset/train.csv` contain insufficient
+information to reconstruct checkpoint scores. Missing training scores are shown
+as unavailable, never substituted with test results or generated automatically.
+This change does not add a training-set inference job or alter training behavior.
+Rebuild/restart the reader and web containers to deploy this view.
+
+The score explorer also supports **Score selection source → Saved model**.
+Registered models are matched to the saved-checkpoint catalog by exact checkpoint
+path. Selecting a model fixes the score view to that checkpoint and its training
+run; switching models resets the preview. Missing matches or missing per-image
+scores show an unavailable message, without falling back to another epoch or
+running inference. Select **Training run** to browse other checkpoints freely.
+
+### Durable queue storage and worker recovery
+
+The operations backend uses `TAMPER_API_STATE_DIR` for its SQLite registry and
+worker/device locks. These must live on persistent local disk, shared by the API
+and its workers. In `compose.hub.yaml`, `TAMPER_HUB_STATE_DIR` defaults to
+`/home/bryanchang/.local/share/tamper-hub` and is mounted at `/var/lib/tamper-hub`.
+`TAMPER_API_WORKSPACE` continues to hold artifacts on `/mnt5`; moving queue state
+does not change dataset or result paths. Existing deployments must migrate the
+registry with all writers stopped, using SQLite backup rather than copying a live
+main database. See the backend `api/README.md` for migration details.
+
+The backend supervises worker processes and reports degraded worker health through
+`/api/v1/health`. Device locks remain authoritative during recovery, including when
+a task survives its worker. A healthy HTTP server alone does not mean its device
+workers can consume queued jobs.
+
+## Training runtime and explicit split folders
+
+The Docker deployment runs the device worker pool inside
+`tamper-detection-multiclass`, using its Python/model environment. In the backend
+repository, `docker-compose.yml` starts `python -m api.supervisor`, which supervises
+one CPU worker and one worker per visible GPU. `compose.hub.yaml` sets
+`TAMPER_API_MANAGE_WORKERS=0` on the API. The worker pool handles training and the
+other queued operations, keeping one shared device lock per GPU. API requests,
+authentication, idempotency, log polling, and cancellation use the existing API.
+
+Both containers mount the same host-local state directory at
+`/var/lib/tamper-hub`; the registry and locks must not be placed on NFS. Use the
+same `TAMPER_HUB_STATE_DIR`, `TAMPER_HUB_WORKSPACE`, and `TAMPER_HUB_USER` for both
+Compose projects. Before switching worker deployments, wait for the queue to be
+empty, stop the old workers, then start the model container and API. Recreate
+containers after changing their mounts/environment. The model container uses the
+existing model image; rebuild it when its dependencies change. Rebuild the API
+when model code changes so the API and worker engine fingerprints match.
+
+Training uses the separate `train`, `val`, and `test` CSV folders under the
+`data.root_dir` in `configs/config.yaml`, currently
+`/mnt5/dataset/tamper/tamper_csv/data/data_2026`. The source catalog lists every CSV
+inside these split folders, including files excluded from the config. CSVs outside
+the split folders are reported separately and never assigned a split implicitly.
+`GET /dataset-sources?config_id=...` marks defaults from the selected template's
+`data.split_csv_files`; empty/omitted lists follow the engine's automatic discovery
+rules. Changing templates resets the custom defaults. Explicit checkbox edits are
+preserved during polling. No source YAML or CSV files are rewritten by selection.
+
+The form registers one collection per selected split and sends validation IDs in
+`validation_dataset_ids`. Validation is required and is never generated from a
+fraction of the training data. Configuration and Training runs each span the full
+page width, with runs immediately below configuration and import below the runs.
+The frontend remains independently runnable with `npm run dev`.

@@ -101,6 +101,12 @@ export function JobsPage(props: HubProps) {
               },
               { key: "phase", label: "Activity" },
               {
+                key: "created_at",
+                label: "Created",
+                render: (r) =>
+                  r.created_at ? new Date(r.created_at).toLocaleString() : "—",
+              },
+              {
                 key: "device",
                 label: "Device",
                 render: (r) => short(r.device),

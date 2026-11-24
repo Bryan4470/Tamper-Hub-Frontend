@@ -61,6 +61,8 @@ export const endpoints = {
     detail: (id: string) => `/studio-api/v1/runs/${encodeURIComponent(id)}`,
     epochs: (id: string) =>
       `/studio-api/v1/runs/${encodeURIComponent(id)}/epochs`,
+    scoreDistribution: (id: string, artifact: string) =>
+      `/studio-api/v1/runs/${encodeURIComponent(id)}/score-distribution?${new URLSearchParams({ artifact })}`,
     performance: (id: string, artifact: string) =>
       `/studio-api/v1/runs/${encodeURIComponent(id)}/performance?${new URLSearchParams({ artifact })}`,
     distribution: (id: string) =>
@@ -104,6 +106,10 @@ export const endpoints = {
   datasetCsv: (path: string, offset = 0, index?: number) =>
     `/studio-api/v1/dataset-csv?${new URLSearchParams({ path, offset: String(offset), ...(index === undefined ? {} : { index: String(index) }) })}`,
   datasetSources: "/dataset-sources",
+  datasetSourcesForConfig: (config: string) =>
+    config === "config.yaml"
+      ? "/dataset-sources"
+      : `/dataset-sources?${new URLSearchParams({ config_id: config })}`,
   datasetCollections: "/dataset-collections",
   models: {
     ...resource("/models"),
@@ -146,7 +152,10 @@ export const endpoints = {
     ...resource("/predictions"),
     image: (id: string) => `/predictions/${encodeURIComponent(id)}/image`,
   },
-  evaluations: resource("/evaluations"),
+  evaluations: {
+    ...resource("/evaluations"),
+    scoreDistribution: "/evaluations/score-distribution",
+  },
   sweeps: resource("/threshold-sweeps"),
   comparisons: {
     ...resource("/comparisons"),

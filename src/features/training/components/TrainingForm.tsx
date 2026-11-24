@@ -28,12 +28,14 @@ const steps = ["Compute", "Datasets", "Configuration", "Review"];
 
 type DatasetSourceResponse = {
   items: DatasetSource[];
+  root_dir?: string;
+  unassigned_csvs?: string[];
 };
 
 function configuredDatasets(
   datasets: Row[],
   sources: DatasetSource[],
-  role: "train" | "test",
+  role: "train" | "val" | "test",
 ) {
   const configured = new Set(
     sources
@@ -41,10 +43,7 @@ function configuredDatasets(
       .map((source) => source.path),
   );
   if (!configured.size) return [];
-  const hasRole = (dataset: Row) =>
-    role === "train"
-      ? dataset.dataset_role !== "test"
-      : dataset.dataset_role === "test";
+  const hasRole = (dataset: Row) => (dataset.dataset_role || "train") === role;
 
   const newestFirst = [...datasets].sort((left, right) => {
     const leftCreated =
@@ -78,7 +77,9 @@ function configuredDatasets(
       selectedBySource.set(path, dataset.id);
     }
   }
-  return [...selectedBySource.values()];
+  return selectedBySource.size === configured.size
+    ? [...selectedBySource.values()]
+    : [];
 }
 
 export function TrainingForm(
@@ -92,19 +93,36 @@ export function TrainingForm(
     props.revision,
     30000,
   );
+  const [name, setName] = useState(""),
+    [config, setConfig] = useState("config.yaml");
   const datasetSources = useRemote<DatasetSourceResponse>(
-    endpoints.datasetSources,
+    endpoints.datasetSourcesForConfig(config),
     { items: [] },
     props.revision,
     30000,
   );
-  const [name, setName] = useState(""),
-    [config, setConfig] = useState("config.yaml");
-  const [train, setTrain] = useState<string[]>([]),
-    [val] = useState<string[]>([]),
-    [test, setTest] = useState<string[]>([]);
+  const train = configuredDatasets(
+    props.datasets,
+    datasetSources.data.items,
+    "train",
+  );
+  const val = configuredDatasets(
+    props.datasets,
+    datasetSources.data.items,
+    "val",
+  );
+  const test = configuredDatasets(
+    props.datasets,
+    datasetSources.data.items,
+    "test",
+  );
   const [datasetMode, setDatasetMode] = useState<DatasetMode>("config");
-  const [selectedSources, setSelectedSources] = useState<string[]>([]);
+  const [customSources, setSelectedSources] = useState<string[] | null>(null);
+  const selectedSources =
+    customSources ??
+    datasetSources.data.items
+      .filter((source) => source.configured)
+      .map((source) => source.path);
   const [device, setDevice] = useState("cpu"),
     [configYaml, setConfigYaml] = useState("");
   const [outputRoot, setOutputRoot] = useState<string | null>(null);
@@ -114,24 +132,8 @@ export function TrainingForm(
   const [step, setStep] = useState(0),
     [reached, setReached] = useState(0),
     [error, setError] = useState("");
-  const appliedDatasetDefaults = useRef(false);
   const appliedConfigDefault = useRef(false);
   const materializedDatasets = useRef(new Map<string, string>());
-  useEffect(() => {
-    if (appliedDatasetDefaults.current || datasetSources.loading) return;
-    setTrain(
-      configuredDatasets(props.datasets, datasetSources.data.items, "train"),
-    );
-    setTest(
-      configuredDatasets(props.datasets, datasetSources.data.items, "test"),
-    );
-    setSelectedSources(
-      datasetSources.data.items
-        .filter((source) => source.configured)
-        .map((source) => source.path),
-    );
-    appliedDatasetDefaults.current = true;
-  }, [datasetSources.data.items, datasetSources.loading, props.datasets]);
   useEffect(() => {
     if (appliedConfigDefault.current) return;
     const selected = configs.data.items.find((item: Row) => item.id === config);
@@ -141,19 +143,23 @@ export function TrainingForm(
     }
   }, [config, configs.data.items]);
   const body = (
-    datasetIds: { train: string[]; test: string[] } = { train, test },
+    datasetIds: { train: string[]; val: string[]; test: string[] } = {
+      train,
+      val,
+      test,
+    },
   ) => ({
     name,
     config_id: config,
     output_root: outputRoot?.trim() || null,
     train_dataset_ids: datasetIds.train,
-    validation_dataset_ids: val,
+    validation_dataset_ids: datasetIds.val,
     test_dataset_ids: datasetIds.test,
     device,
     config_yaml: configYaml,
     overrides,
   });
-  const sourcePaths = (role: "train" | "test") =>
+  const sourcePaths = (role: "train" | "val" | "test") =>
     datasetSources.data.items
       .filter(
         (source) =>
@@ -164,34 +170,45 @@ export function TrainingForm(
       )
       .map((source) => source.path);
   async function effectiveDatasetIds() {
-    async function resolve(role: "train" | "test", existing: string[]) {
+    async function resolve(role: "train" | "val" | "test", existing: string[]) {
       const paths = sourcePaths(role);
       if (datasetMode === "config" && existing.length) return existing;
       if (!paths.length) return [];
-      const key = `${role}:${[...paths].sort().join("|")}`;
+      const key = `${config}:${role}:${[...paths].sort().join("|")}`;
       const savedId = materializedDatasets.current.get(key);
       if (savedId) return [savedId];
       const created = (await submit(
         endpoints.datasetCollections,
         {
-          name: `${name.trim() || "Training run"} · ${role === "train" ? "training" : "testing"}`,
+          name: `${name.trim() || "Training run"} · ${role === "train" ? "training" : role === "val" ? "validation" : "testing"}`,
           source_paths: paths,
+          ...(config !== "config.yaml" ? { config_id: config } : {}),
         },
         false,
       )) as Row;
       materializedDatasets.current.set(key, created.id);
       return [created.id];
     }
-    const [effectiveTrain, effectiveTest] = await Promise.all([
+    const [effectiveTrain, effectiveVal, effectiveTest] = await Promise.all([
       resolve("train", train),
+      resolve("val", val),
       resolve("test", test),
     ]);
-    return { train: effectiveTrain, test: effectiveTest };
+    return { train: effectiveTrain, val: effectiveVal, test: effectiveTest };
   }
   const hasTrainingData =
     datasetMode === "config"
       ? train.length > 0 || sourcePaths("train").length > 0
       : sourcePaths("train").length > 0;
+  const hasValidationData = sourcePaths("val").length > 0;
+  function datasetError() {
+    if (datasetSources.loading) return "Loading dataset sources…";
+    if (datasetSources.error) return datasetSources.error;
+    if (!hasTrainingData) return "Select at least one training dataset.";
+    if (!hasValidationData)
+      return "Select at least one validation CSV from the separate validation folder.";
+    return "";
+  }
   function configurationError() {
     if (!name.trim()) return "Enter an experiment name.";
     if (outputRoot?.trim() && !outputRoot.trim().startsWith("/"))
@@ -211,11 +228,7 @@ export function TrainingForm(
   }
   function next() {
     const issue =
-      step === 1 && !hasTrainingData
-        ? "Select at least one training dataset."
-        : step === 2
-          ? configurationError()
-          : "";
+      step === 1 ? datasetError() : step === 2 ? configurationError() : "";
     if (issue) {
       setError(issue);
       return;
@@ -230,9 +243,7 @@ export function TrainingForm(
       next();
       return;
     }
-    const issue = !hasTrainingData
-      ? "Select at least one training dataset."
-      : configurationError();
+    const issue = datasetError() || configurationError();
     if (issue) {
       setError(issue);
       return;
@@ -336,6 +347,34 @@ export function TrainingForm(
             Use the CSV files selected by your template, or create a custom
             selection for this run.
           </p>
+          {datasetSources.data.root_dir && (
+            <p className="muted">
+              CSV folder: <code>{datasetSources.data.root_dir}</code>
+            </p>
+          )}
+          {!!datasetSources.data.unassigned_csvs?.length && (
+            <details className="disclosure">
+              <summary>
+                CSVs outside split folders (
+                {datasetSources.data.unassigned_csvs.length})
+              </summary>
+              <p>
+                These files have no assigned train, validation, or test split
+                and are not selectable as dataset sources.
+              </p>
+              <ul>
+                {datasetSources.data.unassigned_csvs.map((path) => (
+                  <li key={path}>
+                    <code>{path}</code>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <Notice error>{datasetSources.error}</Notice>
+          {datasetSources.loading && (
+            <p className="muted">Loading dataset sources…</p>
+          )}
           <DatasetSelection
             mode={datasetMode}
             sources={datasetSources.data.items}
@@ -344,8 +383,9 @@ export function TrainingForm(
             onSelectedChange={setSelectedSources}
           />
           <p className="muted">
-            Validation is created automatically from the selected training CSVs
-            using the configured validation split.
+            Training, validation, and testing each use their own folder. Config
+            mode follows the template’s CSV lists; custom mode lists every
+            available CSV.
           </p>
         </fieldset>
         <fieldset
@@ -369,6 +409,8 @@ export function TrainingForm(
               onChange={(e) => {
                 const next = e.target.value;
                 setConfig(next);
+                setSelectedSources(null);
+                setValidation(null);
                 setOverrides({});
                 const selected = configs.data.items.find(
                   (item: Row) => item.id === next,
@@ -478,7 +520,10 @@ export function TrainingForm(
             </div>
             <div>
               <dt>Validation data</dt>
-              <dd>Automatic split</dd>
+              <dd>
+                {sourcePaths("val").length}{" "}
+                {datasetMode === "config" ? "config" : "custom"} CSVs
+              </dd>
             </div>
             <div>
               <dt>Test data</dt>
@@ -514,7 +559,7 @@ export function TrainingForm(
           <button
             type="button"
             className="secondary"
-            disabled={props.busy || !hasTrainingData || !name}
+            disabled={props.busy || !!datasetError() || !name}
             onClick={() =>
               props.act(async () => {
                 const datasetIds = await effectiveDatasetIds();
@@ -571,7 +616,7 @@ export function TrainingForm(
           ) : (
             <BusyButton
               busy={props.busy}
-              disabled={!hasTrainingData || validation?.valid === false}
+              disabled={!!datasetError() || validation?.valid === false}
             >
               Start training ↗
             </BusyButton>

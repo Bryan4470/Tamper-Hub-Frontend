@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/Card";
 import { Empty } from "@/components/ui/Empty";
 import { HelpTip } from "@/components/ui/HelpTip";
 import { Field } from "@/components/ui/Field";
+import { Modal } from "@/components/ui/Modal";
 import { ModelJobs } from "@/features/models/components/ModelJobs";
 import { ModelRegistrationForm } from "@/features/inference/components/ModelRegistrationForm";
 export function ModelsPage(props: HubProps) {
@@ -196,36 +197,43 @@ export function ModelsPage(props: HubProps) {
           </Empty>
         )}
         {editing && (
-          <form onSubmit={saveEdit}>
-            <h3>Edit registered model</h3>
-            <div className="form-grid">
-              <Field label="Model name">
-                <input
-                  required
-                  maxLength={120}
-                  value={editName}
-                  onChange={(event) => setEditName(event.target.value)}
-                />
-              </Field>
-              <Field label="Remark">
-                <textarea
-                  maxLength={2000}
-                  value={editRemark}
-                  onChange={(event) => setEditRemark(event.target.value)}
-                />
-              </Field>
-            </div>
-            <div className="form-actions">
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => setEditing(null)}
-              >
-                Cancel
-              </button>
-              <BusyButton busy={props.busy}>Save changes</BusyButton>
-            </div>
-          </form>
+          <Modal
+            title="Edit registered model"
+            busy={props.busy}
+            onClose={() => setEditing(null)}
+          >
+            <form onSubmit={saveEdit}>
+              <div className="form-grid">
+                <Field label="Model name">
+                  <input
+                    required
+                    maxLength={120}
+                    value={editName}
+                    onChange={(event) => setEditName(event.target.value)}
+                  />
+                </Field>
+                <Field label="Remark">
+                  <textarea
+                    aria-label="Remark"
+                    maxLength={2000}
+                    value={editRemark}
+                    onChange={(event) => setEditRemark(event.target.value)}
+                  />
+                </Field>
+              </div>
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={props.busy}
+                  onClick={() => setEditing(null)}
+                >
+                  Cancel
+                </button>
+                <BusyButton busy={props.busy}>Save changes</BusyButton>
+              </div>
+            </form>
+          </Modal>
         )}
       </Card>
     </div>
