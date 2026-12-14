@@ -825,7 +825,7 @@ test("thresholds rerank all eligible checkpoints for the selected leaderboard an
     const result = await reader.leaderboard(
       run.id,
       file.id,
-      new URLSearchParams({ mykadfront: "0.6" }),
+      new URLSearchParams({ mykadfront: "0.6", mykadfront_2026: "0.6" }),
     );
     assert.deepEqual(
       result.items.map((row) => row.checkpoint),
@@ -839,7 +839,11 @@ test("thresholds rerank all eligible checkpoints for the selected leaderboard an
       const both = await reader.leaderboard(
         run.id,
         file.id,
-        new URLSearchParams({ mykadfront: "0.6", mykadback: "0" }),
+        new URLSearchParams({
+          mykadfront: "0.6",
+          mykadfront_2026: "0.6",
+          mykadback: "0",
+        }),
       );
       assert.equal(both.items.length, 0);
     }

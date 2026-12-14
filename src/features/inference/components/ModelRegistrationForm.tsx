@@ -1,3 +1,5 @@
+import { CardThresholdFields } from "@/components/forms/CardThresholdFields";
+import { numericThresholds } from "@/utils/cardThresholds";
 import { checkpointModelName, MODEL_NAME_LIMIT } from "@/utils/modelName";
 import { type FormEvent, useState } from "react";
 import { submit } from "@/api/client";
@@ -20,6 +22,7 @@ export function ModelRegistrationForm(
     [selectedRunId, setSelectedRunId] = useState(""),
     [checkpointPath, setCheckpointPath] = useState(""),
     [configPath, setConfigPath] = useState("");
+  const [thresholds, setThresholds] = useState<Record<string, string>>({});
   const [customName, setCustomName] = useState(false);
   const checkpoints = useRemote<SavedCheckpointList>(
     endpoints.studio.checkpoints,
@@ -59,6 +62,9 @@ export function ModelRegistrationForm(
       const m = await submit(
         endpoints.models.create,
         {
+          ...(Object.keys(thresholds).length > 0 && {
+            result_thresholds: numericThresholds(thresholds),
+          }),
           name: modelName,
           remark,
           checkpoint_path: checkpointPath,
@@ -161,6 +167,7 @@ export function ModelRegistrationForm(
               maxLength={2000}
             />
           </Field>
+          <CardThresholdFields values={thresholds} onChange={setThresholds} />
         </div>
         <BusyButton busy={props.busy}>Register model</BusyButton>
       </form>

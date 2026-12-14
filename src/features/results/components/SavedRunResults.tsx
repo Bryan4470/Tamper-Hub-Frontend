@@ -20,6 +20,7 @@ import { useRemote } from "@/hooks/useRemote";
 export function SavedRunResults({
   selected,
   initialCheckpoint = "",
+  initialThresholds = {},
   action,
   go,
   revision,
@@ -29,6 +30,7 @@ export function SavedRunResults({
 }: Pick<HubProps, "revision" | "act" | "go" | "models" | "busy"> & {
   selected: string;
   initialCheckpoint?: string;
+  initialThresholds?: Record<string, string>;
   action?: ReactNode;
 }) {
   const detail = useRemote<SavedRunDetail | null>(
@@ -54,9 +56,8 @@ export function SavedRunResults({
   const [epochSplit, setEpochSplit] = useState<string | null>(null);
   const [artifactId, setArtifactId] = useState("");
   const [thresholds, setThresholds] = useState<Record<string, string>>({});
-  const [epochThresholds, setEpochThresholds] = useState<
-    Record<string, string>
-  >({});
+  const [epochThresholds, setEpochThresholds] =
+    useState<Record<string, string>>(initialThresholds);
   const data = detail.data;
   const splits = [
     ...new Set(data?.artifacts.map((artifact) => artifact.split) || []),
@@ -166,8 +167,8 @@ export function SavedRunResults({
                 runName={data.run.name}
                 runId={selected}
                 revision={revision}
-                onSelect={(value, selectedSplit) => {
-                  setEpochThresholds({});
+                onSelect={(value, selectedSplit, applied) => {
+                  setEpochThresholds(applied);
                   setCheckpoint(value);
                   setSplit(selectedSplit);
                   setEpochSplit(selectedSplit);

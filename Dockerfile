@@ -11,7 +11,7 @@ FROM node:22-bookworm-slim AS reader
 WORKDIR /app
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=build /app/node_modules/yaml ./node_modules/yaml
-COPY src/utils/leaderboardRule.ts ./src/utils/leaderboardRule.ts
+COPY src/utils/leaderboardRule.ts src/utils/cardThresholds.ts ./src/utils/
 COPY package.json ./
 COPY server ./server
 COPY src/api/studioTypes.ts ./src/api/studioTypes.ts

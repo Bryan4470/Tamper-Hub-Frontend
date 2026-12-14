@@ -1,3 +1,4 @@
+import { thresholdDraft } from "@/utils/cardThresholds";
 import { RenameSavedRunButton } from "@/features/results/components/RenameSavedRunButton";
 import { DeleteSavedRunButton } from "@/features/results/components/DeleteSavedRunButton";
 import { useState } from "react";
@@ -171,6 +172,11 @@ export function SavedResultsPage(
             go={props.go}
             key={selected}
             selected={selected}
+            initialThresholds={
+              selected === initialRun
+                ? thresholdDraft(Object.fromEntries(destination))
+                : {}
+            }
             initialCheckpoint={
               selected === initialRun ? destination.get("checkpoint") || "" : ""
             }

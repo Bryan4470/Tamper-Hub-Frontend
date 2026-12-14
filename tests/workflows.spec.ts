@@ -2708,8 +2708,18 @@ test("saved epoch details register only the selected available checkpoint", asyn
     checkpoint_path: "/saved/registry/best_f1.pth",
     config_path: "/saved/registry/config.yaml",
   };
+  const cutoffs = {
+    mykadfront: 0,
+    mykadback: 0.2,
+    mykadfront_2026: 0.7,
+    mykadback_2026: 1,
+  };
   const registry = [
-    { ...model, checkpoint_path: "/saved/registry/epoch_61.pth" },
+    {
+      ...model,
+      result_thresholds: cutoffs,
+      checkpoint_path: "/saved/registry/epoch_61.pth",
+    },
   ];
   await page.route("**/api/v1/models", (route) => {
     expect(route.request().method()).toBe("POST");
@@ -2771,17 +2781,39 @@ test("saved epoch details register only the selected available checkpoint", asyn
           metrics: {},
           history: [],
           datasets: [],
-          predictions: [],
+          predictions:
+            epoch === 61 ? [{ id: "pred_61", filename: "epoch_61.csv" }] : [],
         })),
         warnings: [],
       },
     }),
   );
+  await page.route(
+    "**/studio-api/v1/runs/registry_run/performance?**",
+    (route) =>
+      route.fulfill({
+        json: { overall: {}, cards: [], datasets: [], warnings: [] },
+      }),
+  );
   await openPage(page, "Models");
+  const performance = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname.endsWith("/registry_run/performance") &&
+      Object.entries(cutoffs).every(
+        ([card, value]) => url.searchParams.get(card) === String(value),
+      )
+    );
+  });
   await page.getByRole("button", { name: model.name, exact: true }).click();
   await expect(
     page.getByRole("tab", { name: "Epoch details" }),
   ).toHaveAttribute("aria-selected", "true");
+  await performance;
+  for (const [card, value] of Object.entries(cutoffs))
+    await expect(
+      page.getByLabel(card + " threshold", { exact: true }),
+    ).toHaveValue(String(value));
   await expect(page.getByLabel("Epoch checkpoint")).toHaveValue("epoch_61");
   await expect(
     page.getByRole("button", { name: "Already in Models" }),
@@ -2975,6 +3007,7 @@ test("model editing opens visibly above a long registry and saves changes", asyn
     expect(route.request().postDataJSON()).toEqual({
       name: "Updated checkpoint",
       remark: "Updated remark",
+      result_thresholds: { mykadback_2026: 0 },
     });
     models[0] = { ...models[0], ...route.request().postDataJSON() };
     await route.fulfill({ json: models[0] });
@@ -2989,6 +3022,7 @@ test("model editing opens visibly above a long registry and saves changes", asyn
   await dialog
     .getByLabel("Model name", { exact: true })
     .fill("Updated checkpoint");
+  await dialog.getByLabel("mykadback_2026 threshold").fill("0");
   await dialog.getByLabel("Remark", { exact: true }).fill("Updated remark");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(dialog).not.toBeVisible();

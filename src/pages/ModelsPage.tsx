@@ -1,3 +1,5 @@
+import { CardThresholdFields } from "@/components/forms/CardThresholdFields";
+import { numericThresholds, thresholdDraft } from "@/utils/cardThresholds";
 import { type FormEvent, useState } from "react";
 import { api } from "@/api/client";
 import { endpoints } from "@/api/endpoints";
@@ -19,8 +21,11 @@ export function ModelsPage(props: HubProps) {
   const [editName, setEditName] = useState("");
   const [editRemark, setEditRemark] = useState("");
 
+  const [thresholds, setThresholds] = useState<Record<string, string>>({});
+
   function beginEdit(model: Row) {
     setEditing(model);
+    setThresholds(thresholdDraft(model.result_thresholds));
     setEditName(model.name || "");
     setEditRemark(model.remark || "");
   }
@@ -31,7 +36,11 @@ export function ModelsPage(props: HubProps) {
     void props.act(async () => {
       await api(endpoints.models.detail(editing.id), {
         method: "PATCH",
-        body: JSON.stringify({ name: editName, remark: editRemark }),
+        body: JSON.stringify({
+          name: editName,
+          remark: editRemark,
+          result_thresholds: numericThresholds(thresholds),
+        }),
       });
       setEditing(null);
     }, "Model details updated.");
@@ -78,8 +87,9 @@ export function ModelsPage(props: HubProps) {
                 props.go(
                   "results",
                   new URLSearchParams({
+                    ...thresholdDraft(model.result_thresholds),
                     run: checkpoint.run_id,
-                    checkpoint: checkpoint.name.replace(/\.pth$/i, ""),
+                    checkpoint: checkpoint.name.replace(/\.pth?$/i, ""),
                   }).toString(),
                 );
               }, "");
@@ -220,6 +230,10 @@ export function ModelsPage(props: HubProps) {
                     onChange={(event) => setEditRemark(event.target.value)}
                   />
                 </Field>
+                <CardThresholdFields
+                  values={thresholds}
+                  onChange={setThresholds}
+                />
               </div>
               <div className="form-actions">
                 <button

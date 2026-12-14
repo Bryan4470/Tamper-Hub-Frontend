@@ -138,11 +138,12 @@ export function applyCardThreshold(
     .split(/[\\/]/)
     .find((part) => /^mykad(front|back)(_2026)?$/.test(part));
   const card =
-    folderCard ||
     String(row.card_type ?? "")
       .trim()
-      .toLowerCase();
-  const cutoff = thresholds.get(card.replace(/_2026$/, ""));
+      .toLowerCase() ||
+    folderCard ||
+    "";
+  const cutoff = thresholds.get(card);
   if (cutoff === undefined) return row;
   const { score } = predictionValues(row);
   const decision = score === null ? null : Number(score >= cutoff);

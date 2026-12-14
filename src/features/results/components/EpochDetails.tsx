@@ -1,4 +1,5 @@
 import { EpochThresholdForm } from "@/features/results/components/EpochThresholdForm";
+import { numericThresholds } from "@/utils/cardThresholds";
 import { checkpointModelName } from "@/utils/modelName";
 import type { HubProps } from "@/app/types";
 import { EpochCsvResults } from "@/features/results/components/EpochCsvResults";
@@ -41,18 +42,28 @@ export function EpochDetails({
     revision,
     60000,
   );
-  const [split, setSplit] = useState(initialSplit);
+  const [split, setSplit] = useState("");
   const [checkpoint, setCheckpoint] = useState(initialCheckpoint);
   const splits = [...new Set(remote.data.items.map((item) => item.split))];
   const activeSplit =
     splits.find((value) => value === split) ||
+    remote.data.items.find(
+      (item) =>
+        item.checkpoint === initialCheckpoint && item.split === initialSplit,
+    )?.split ||
+    remote.data.items.find((item) => item.checkpoint === initialCheckpoint)
+      ?.split ||
+    splits.find((value) => value === initialSplit) ||
     splits.find((value) => value === "validation") ||
     splits[0];
   const epochs = remote.data.items.filter((item) => item.split === activeSplit);
   const epoch =
     epochs.find((item) => item.checkpoint === checkpoint) || epochs[0];
   const [selectedArtifact, setSelectedArtifact] = useState("");
-  const [thresholds, setThresholds] = useState(initialThresholds);
+  const [checkpointThresholds, setCheckpointThresholds] = useState<
+    Record<string, Record<string, string>>
+  >({ [initialCheckpoint]: initialThresholds });
+  const thresholds = checkpointThresholds[epoch?.checkpoint ?? ""] ?? {};
   const prediction =
     epoch?.predictions.find((item) => item.id === selectedArtifact) ||
     epoch?.predictions[0];
@@ -144,7 +155,13 @@ export function EpochDetails({
           {prediction ? (
             <EpochThresholdForm
               thresholds={thresholds}
-              onApply={setThresholds}
+              key={epoch.checkpoint}
+              onApply={(values) =>
+                setCheckpointThresholds((previous) => ({
+                  ...previous,
+                  [epoch.checkpoint]: values,
+                }))
+              }
             />
           ) : (
             <p className="muted">
@@ -164,6 +181,9 @@ export function EpochDetails({
                   await submit(
                     endpoints.models.create,
                     {
+                      ...(Object.keys(thresholds).length > 0 && {
+                        result_thresholds: numericThresholds(thresholds),
+                      }),
                       name: checkpointModelName(saved.run_name, saved.name),
                       checkpoint_path: saved.checkpoint_path,
                       config_path: saved.config_path,

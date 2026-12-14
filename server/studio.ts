@@ -1,3 +1,4 @@
+import { cardTypes } from "../src/utils/cardThresholds.ts";
 import { parse } from "yaml";
 import { leaderboardRule } from "../src/utils/leaderboardRule.ts";
 import { readScoreDistribution } from "./scoreDistribution.ts";
@@ -701,7 +702,7 @@ export function createStudioReader(
 
   function readThresholds(params: URLSearchParams) {
     const thresholds = new Map<string, number>();
-    for (const card of ["mykadfront", "mykadback"]) {
+    for (const card of cardTypes) {
       const raw = params.get(card);
       if (raw === null) continue;
       const cutoff = Number(raw);

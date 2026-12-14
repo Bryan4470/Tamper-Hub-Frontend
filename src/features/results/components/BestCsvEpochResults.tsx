@@ -17,7 +17,11 @@ export function BestCsvEpochResults({
   runId: string;
   runName: string;
   revision: number;
-  onSelect: (checkpoint: string, split: string) => void;
+  onSelect: (
+    checkpoint: string,
+    split: string,
+    thresholds: Record<string, string>,
+  ) => void;
 }) {
   const remote = useRemote<EpochList>(
     endpoints.studio.epochs(runId),
@@ -85,7 +89,9 @@ export function BestCsvEpochResults({
           ) : (
             <BestCsvEpochs
               epochs={evaluated.epochs}
-              onSelect={(checkpoint) => onSelect(checkpoint, activeSplit)}
+              onSelect={(checkpoint) =>
+                onSelect(checkpoint, activeSplit, thresholds)
+              }
             />
           )}
         </>

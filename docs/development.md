@@ -412,7 +412,9 @@ checked before advancing or submitting. Training loss behavior is unchanged.
 
 ### Results leaderboard thresholds
 
-Applying a MyKad front or back cutoff requests `GET /studio-api/v1/runs/:id/leaderboard` with the selected artifact and side overrides. The reader evaluates saved predictions for the selected split using the Epoch details decision rule, then applies the selected leaderboard’s eligibility and tie-break rules. The production and FAR-under-FRR boards use the run’s evaluation constraints. The response includes skipped checkpoints with missing or incomplete predictions. Search and pagination operate on the returned ranking. Restore saved thresholds reloads the original artifact.
+The model registry stores optional saved-result cutoffs for MyKad front, back, front 2026, and back 2026 in the model’s `result_thresholds` field. Opening a checkpoint from Models passes those cutoffs to Epoch details. Each blank field keeps that card type’s saved predictions. Changes applied while viewing results are local to the view.
+
+Applying a card cutoff requests `GET /studio-api/v1/runs/:id/leaderboard` with the selected artifact and card-type overrides. The reader evaluates saved predictions for the selected split using the Epoch details decision rule, then applies the selected leaderboard’s eligibility and tie-break rules. The production and FAR-under-FRR boards use the run’s evaluation constraints. The response includes skipped checkpoints with missing or incomplete predictions. Search and pagination operate on the returned ranking. Restore saved thresholds reloads the original artifact.
 
 ### Epoch CSV metrics and predictions
 

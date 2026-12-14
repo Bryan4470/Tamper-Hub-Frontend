@@ -182,7 +182,7 @@ test("test manifests use preserved original CSV provenance", async () => {
   assert.equal(result.datasets![0].far, 1);
 });
 
-test("per-side overrides rescore saved predictions including ties and legacy CSV folders", async () => {
+test("Per-card overrides rescore saved predictions including ties and legacy CSV folders", async () => {
   const samples: ResultRow[] = [
     {
       card_type: "mykadfront_2026",
@@ -205,7 +205,7 @@ test("per-side overrides rescore saved predictions including ties and legacy CSV
     "epoch_1",
     "test",
     new Map([
-      ["mykadfront", 0.75],
+      ["mykadfront_2026", 0.75],
       ["mykadback", 0.25],
     ]),
   );
@@ -217,6 +217,6 @@ test("per-side overrides rescore saved predictions including ties and legacy CSV
     "test",
     new Map([["mykadfront", 0.75]]),
   );
-  assert.equal(frontOnly.overall.fn, 1);
+  assert.equal(frontOnly.overall.fn, 0);
   assert.equal(frontOnly.overall.fp, 0);
 });

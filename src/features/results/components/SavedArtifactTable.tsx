@@ -180,8 +180,10 @@ export function SavedArtifactTable({
       )}
       {tuning && (
         <p className="muted">
-          Leaderboard cutoffs · MyKad front {thresholds.mykadfront ?? "(saved)"}{" "}
-          · MyKad back {thresholds.mykadback ?? "(saved)"}
+          Leaderboard cutoffs ·{" "}
+          {Object.entries(thresholds)
+            .map(([card, value]) => card + " " + value)
+            .join(" · ")}
         </p>
       )}
       {tuning &&
