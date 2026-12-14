@@ -854,3 +854,56 @@ selects Generate.
 The **Inference → Inference paths** section uses the operations API's persistent inference-path registry, shared with **Inference → Predict images**. Users can save a single image, image folder, CSV, CSV folder, or batch YAML. A CSV folder includes CSVs in its subfolders. Older browser entries offer **Save on server** for explicit migration. Deleting an entry removes its registry record.
 
 Choose a registered model, a saved training checkpoint, or a server checkpoint path with an optional configuration file. Saved path records keep the server path, input type, default card type, crop option, and known label. Selecting a record restores its input settings. Older records without a card type use the fallback in the multi-path runner. Check any combination of saved files and folders. The Run button queues one direct inference job per checked path with the selected checkpoint and configuration. Rows use the normal CSV card-type resolution and per-card checkpoint thresholds. An explicit threshold override applies to every checked path. The selected compute device applies to every checked path and defaults to CPU. A failed submission stays selected for retry.
+
+### Codex workspace
+
+The Codex page sends explicit questions to a dedicated gateway. Nginx routes
+`/studio-api/v1/codex/` to the gateway on the Hub network. The Vite dev server
+proxies the same path to localhost port 7503. The rest of the Hub can run
+independently. Connect through HTTPS or the localhost SSH forward to use the page.
+
+The gateway runs Codex CLI in non-interactive mode with a separate service login.
+A Unix socket connects its MCP client to the workspace container. That container
+has networking disabled, read-only mounts of the Hub workspace and checkpoint
+folders, and temporary storage for analysis. The gateway receives only the data
+returned by the tools. Data excerpts used in a question can be sent to the
+configured Codex account. Responses are displayed in the requesting browser.
+
+On the Docker host, provision the runner once from this repository:
+
+```bash
+export HUB_CODEX_STATE="$HOME/.local/share/tamper-hub-codex"
+export HUB_CODEX_BIN="$HOME/.codex/packages/standalone/current/bin"
+umask 077
+mkdir -p "$HUB_CODEX_STATE"/{link,login,skills}
+test -s "$HUB_CODEX_STATE/token" || openssl rand -hex 32 > "$HUB_CODEX_STATE/token"
+docker compose -f docker/compose.codex.yaml up -d --build --wait
+docker compose -f docker/compose.codex.yaml exec codex-gateway codex login --device-auth
+```
+
+Use a dedicated Codex account. For API-key authentication, pipe the dedicated
+key to `codex login --with-api-key` inside the gateway. Keep model credentials
+on the server. Copy the **workspace access token** from `$HUB_CODEX_STATE/token`
+into the Codex page. It authorizes access to both mounted data folders and use
+of that service account. The page keeps the token in component memory. Rebuild
+the Hub web service to install the page and Nginx route. This setup uses the
+existing `tamper-hub_default` network and the standalone Codex CLI 0.177.1.
+Set `TAMPER_HUB_USER` to the owner UID:GID of the private state directory on
+other hosts. The worker must also have read access to the mounted data.
+
+**Analysis skills.** The bundled `summarize-predictions` skill counts prediction
+rows and card types from CSV or gzip CSV files. Install another trusted analysis
+skill by copying its directory into `$HUB_CODEX_STATE/skills/`, then reconnect
+the page. Each directory contains a `SKILL.md` and optionally Python helpers
+under `scripts/`. For example, copy the backend’s
+`.agents/skills/ml-rank-epochs` directory for saved-epoch ranking. Include the
+run folder and FRR cap in that question. The skill receives the directory and
+text tools plus access to its own Python helpers. Helpers run in a temporary
+session directory with a 90-second limit. Support for a skill depends on the
+analysis container having its required libraries and data. Reports in temporary
+storage last for the request. The gateway accepts one active request and returns
+the final answer within five minutes. Each request starts a fresh session.
+
+[Codex non-interactive runs](https://developers.openai.com/codex/noninteractive/)
+and [Codex skills](https://developers.openai.com/codex/skills/) describe the CLI
+and skill file conventions.

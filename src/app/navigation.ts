@@ -12,12 +12,17 @@ export const navigation: [PageName, string, string][] = [
   ["datasets", "Datasets", "▦"],
   // CSV export is temporarily hidden; keep its implementation for re-enabling.
   ["jobs", "Job monitor", "≡"],
+  ["codex", "Codex", "⌘"],
   ["notebook", "Notebook", "▤"],
 ];
 export const titles: Record<PageName, [string, string]> = {
   "csv-export": [
     "CSV export",
     "Export preprocessed data collection folders with a fraud label.",
+  ],
+  codex: [
+    "Codex workspace",
+    "Ask questions about Tamper Hub data or run an analysis skill.",
   ],
   notebook: [
     "Notebook",

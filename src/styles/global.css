@@ -2810,3 +2810,13 @@ progress::-moz-progress-bar {
 .capture-details dd {
   margin: 0 0 0.5rem;
 }
+
+.codex-form {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.codex-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

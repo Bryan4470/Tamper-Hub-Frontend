@@ -17,7 +17,10 @@ export function studioMiddleware(
   const collectionExporter = createCollectionExporter();
   return (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const url = new URL(req.url || "/", "http://localhost");
-    if (!url.pathname.startsWith("/studio-api/")) {
+    if (
+      !url.pathname.startsWith("/studio-api/") ||
+      url.pathname.startsWith("/studio-api/v1/codex/")
+    ) {
       next();
       return;
     }

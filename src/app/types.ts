@@ -1,6 +1,7 @@
 import type { Row } from "@/api/types";
 
 export type PageName =
+  | "codex"
   | "results"
   | "models"
   | "overview"

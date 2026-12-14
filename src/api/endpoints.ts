@@ -38,6 +38,10 @@ const resource = (collection: string) => ({
 });
 
 export const endpoints = {
+  codex: {
+    options: "/studio-api/v1/codex/options",
+    ask: "/studio-api/v1/codex/ask",
+  },
   collectionExport: "/studio-api/v1/collection-export",
   notebook: "/studio-api/v1/notebook",
   notebookItems: {

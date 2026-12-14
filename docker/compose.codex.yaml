@@ -1,0 +1,74 @@
+name: tamper-codex
+x-common: &common
+  build: ../codex
+  image: tamper-hub-codex
+  user: "${TAMPER_HUB_USER:-1003:1003}"
+  init: true
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 96
+  mem_limit: 1g
+  cpus: 2
+  tmpfs:
+    - /tmp:size=96m,mode=1777
+services:
+  codex-workspace:
+    <<: *common
+    network_mode: none
+    command: [python, /app/workspace.py]
+    environment: &roots
+      HUB_DATA: ${TAMPER_HUB_WORKSPACE:-/mnt5/dataset/tamper/tamper_hub}
+      HUB_CHECKPOINTS: ${TAMPER_HUB_CHECKPOINTS:-/mnt5/dataset/tamper/checkpoints}
+    volumes:
+      - ${HUB_CODEX_STATE:?Set HUB_CODEX_STATE}/link:/link
+      - ${TAMPER_HUB_WORKSPACE:-/mnt5/dataset/tamper/tamper_hub}:${TAMPER_HUB_WORKSPACE:-/mnt5/dataset/tamper/tamper_hub}:ro
+      - ${TAMPER_HUB_CHECKPOINTS:-/mnt5/dataset/tamper/checkpoints}:${TAMPER_HUB_CHECKPOINTS:-/mnt5/dataset/tamper/checkpoints}:ro
+      - ${HUB_CODEX_SKILLS:-${HUB_CODEX_STATE}/skills}:/opt/hub-skills:ro
+    healthcheck:
+      test:
+        [
+          CMD,
+          python,
+          -c,
+          "import os,stat; assert stat.S_ISSOCK(os.stat('/link/workspace.sock').st_mode)",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+  codex-gateway:
+    <<: *common
+    command:
+      [uvicorn, gateway:app, --host, 0.0.0.0, --port, "7503", --no-access-log]
+    environment:
+      <<: *roots
+      HOME: /tmp/home
+      CODEX_HOME: /state
+      PATH: /opt/codex/bin:/usr/local/bin:/usr/bin:/bin
+    volumes:
+      - ${HUB_CODEX_STATE}/login:/state
+      - ${HUB_CODEX_STATE}/token:/run/secrets/hub-codex-token:ro
+      - ${HUB_CODEX_STATE}/link:/link:ro
+      - ${HUB_CODEX_SKILLS:-${HUB_CODEX_STATE}/skills}:/opt/hub-skills:ro
+      - ${HUB_CODEX_BIN:?Set HUB_CODEX_BIN}:/opt/codex/bin:ro
+    ports: ["127.0.0.1:7503:7503"]
+    networks: [hub]
+    depends_on:
+      codex-workspace:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          python,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7503/healthz', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+networks:
+  hub:
+    external: true
+    name: ${HUB_DOCKER_NETWORK:-tamper-hub_default}

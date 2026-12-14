@@ -19,6 +19,10 @@ export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: {
     proxy: {
+      "/studio-api/v1/codex/": {
+        target: "http://127.0.0.1:7503",
+        proxyTimeout: 315000,
+      },
       "/api": {
         target: process.env.TAMPER_API_URL || "http://127.0.0.1:7501",
         changeOrigin: true,

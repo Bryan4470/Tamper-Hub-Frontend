@@ -1,3 +1,4 @@
+import { CodexPage } from "@/pages/CodexPage";
 import { CsvExportPage } from "@/pages/CsvExportPage";
 import { GradcamPage } from "@/pages/GradcamPage";
 import { ModelsPage } from "@/pages/ModelsPage";
@@ -59,6 +60,7 @@ export function App() {
       {page === "evaluation" && <EvaluationPage {...props} />}
       {page === "comparison" && <ComparisonPage {...props} />}
       {page === "jobs" && <JobsPage {...props} />}
+      {page === "codex" && <CodexPage />}
       {page === "notebook" && <NotebookPage go={props.go} />}
       {page === "settings" && <SettingsPage {...props} onSave={refresh} />}
     </AppLayout>
