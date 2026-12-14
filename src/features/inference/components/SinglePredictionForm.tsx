@@ -155,7 +155,14 @@ export function SinglePredictionForm(
           data.append("model_id", modelId);
           data.append("card_type", card);
           data.append("device", device);
-          data.append("crop", String(crop));
+          data.append(
+            "crop",
+            String(
+              inputMethod === "saved"
+                ? (images.find((item) => item.id === savedPathId)?.crop ?? crop)
+                : crop,
+            ),
+          );
           const result = await api(endpoints.predictions.create, {
             method: "POST",
             body: data,
@@ -306,7 +313,13 @@ export function SinglePredictionForm(
               <select
                 required
                 value={savedPathId}
-                onChange={(event) => setSavedPathId(event.target.value)}
+                onChange={(event) => {
+                  setSavedPathId(event.target.value);
+                  setCard(
+                    images.find((item) => item.id === event.target.value)
+                      ?.cardType ?? "mykadfront",
+                  );
+                }}
               >
                 <option value="">Choose a saved path</option>
                 {images.map((item) => (
@@ -334,7 +347,13 @@ export function SinglePredictionForm(
                 props.act(async () => {
                   const savedPath = await submit(
                     endpoints.inferencePaths.create,
-                    { label: pathLabel.trim(), path: serverPath.trim() },
+                    {
+                      label: pathLabel.trim(),
+                      path: serverPath.trim(),
+                      input_type: "image",
+                      card_type: card,
+                      crop,
+                    },
                     false,
                   );
                   setSavedPathId(savedPath.id);

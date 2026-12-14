@@ -800,6 +800,17 @@ async function mockInferencePaths(page: Page) {
       items.push(entry);
       return route.fulfill({ status: 201, json: entry });
     }
+    if (method === "PATCH") {
+      const item = items.find((row) =>
+        route
+          .request()
+          .url()
+          .endsWith("/" + row.id),
+      );
+      if (!item) return route.fulfill({ status: 404 });
+      Object.assign(item, route.request().postDataJSON());
+      return route.fulfill({ json: item });
+    }
     if (method === "DELETE") {
       const id = new URL(route.request().url()).pathname.split("/").pop();
       items = items.filter((item) => item.id !== id);
@@ -822,6 +833,12 @@ test("direct inference reuses saved server paths and input types after reload", 
   await openPage(page, "Inference");
   const form = page.getByRole("form", { name: "Direct inference" });
   await form.getByLabel("Input type").selectOption("csv_dir");
+  await form
+    .getByLabel("Card type for inference")
+    .selectOption("mykadfront_2026");
+  await form.getByLabel("Crop cards before prediction").check();
+  await form.getByText("Result name and advanced options").click();
+  await form.getByLabel("Known label (optional)").selectOption("genuine");
   await form.getByLabel("Input path on server").fill("/datasets/csv");
   await form.getByRole("button", { name: "Save path on server" }).click();
   await form.getByLabel("Input type").selectOption("directory");
@@ -837,6 +854,25 @@ test("direct inference reuses saved server paths and input types after reload", 
     "/datasets/csv",
   );
   await expect(form.getByLabel("Input type")).toHaveValue("csv_dir");
+  await expect(form.getByLabel("Card type for inference")).toHaveValue(
+    "mykadfront_2026",
+  );
+  await expect(form.getByLabel("Crop cards before prediction")).toBeChecked();
+  await expect(form.getByLabel("Known label (optional)")).toHaveValue(
+    "genuine",
+  );
+  await form.getByLabel("Card type for inference").selectOption("mykadback");
+  await form.getByRole("button", { name: "Update saved options" }).click();
+  await expect(
+    form.getByRole("button", { name: "Update saved options" }),
+  ).toHaveCount(0);
+  await openPage(page, "Inference");
+  await form
+    .getByLabel("Saved input paths")
+    .selectOption({ label: "CSV folder · /datasets/csv" });
+  await expect(form.getByLabel("Card type for inference")).toHaveValue(
+    "mykadback",
+  );
   await form.getByRole("button", { name: "Delete saved path" }).click();
   await expect(form.getByLabel("Input path on server")).toHaveValue(
     "/datasets/csv",
@@ -3471,7 +3507,11 @@ test("Inference paths launches one inference per selected server path and retrie
       body.input_path === "/data/back" ? "directory" : "csv",
     );
     expect(body.card_type).toBe(
-      body.input_path === "/data/back" ? "mykadback_2026" : "mykadback",
+      body.input_path === "/data/back" ? "mykadback_2026" : "mykadfront_2026",
+    );
+    expect(body.crop).toBe(body.input_path === "/data/back");
+    expect(body.default_label).toBe(
+      body.input_path === "/data/back" ? "tamper" : null,
     );
     requests.push({
       path: body.input_path,
@@ -3493,8 +3533,11 @@ test("Inference paths launches one inference per selected server path and retrie
     await panel.getByLabel("Input type").selectOption("csv");
     if (path === "/data/back") {
       await panel.getByLabel("Input type").selectOption("directory");
-      await page.getByLabel("Folder card type").selectOption("mykadback_2026");
-    }
+      await panel.getByLabel("Saved card type").selectOption("mykadback_2026");
+      await panel.getByLabel("Crop cards before prediction").check();
+      await panel.getByLabel("Known label (optional)").selectOption("tamper");
+    } else
+      await panel.getByLabel("Saved card type").selectOption("mykadfront_2026");
     await panel.getByLabel("Server path").fill(path);
     await page.getByRole("button", { name: "Save path", exact: true }).click();
     await page.getByRole("checkbox", { name: "Select " + path }).check();

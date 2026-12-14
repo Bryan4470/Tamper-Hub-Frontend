@@ -5,6 +5,7 @@ import { endpoints } from "@/api/endpoints";
 import {
   readLegacyInputs,
   type InputType,
+  type InputOptions,
   type SavedInput,
 } from "@/features/inference/utils/inputPaths";
 
@@ -14,6 +15,8 @@ type PathRecord = {
   label: string;
   input_type?: InputType;
   card_type?: string;
+  crop?: boolean;
+  default_label?: string | null;
 };
 
 export function useInferencePaths(revision: number) {
@@ -40,6 +43,8 @@ export function useInferencePaths(revision: number) {
             id: row.id,
             label: row.label,
             cardType: row.card_type,
+            crop: row.crop,
+            defaultLabel: row.default_label,
             path: row.path,
             type: row.input_type ?? ("image" as const),
           })),
@@ -84,19 +89,34 @@ export function useInferencePaths(revision: number) {
       setBusy(false);
     }
   }
-  const save = (type: InputType, path: string, cardType: string) =>
-    mutate(type, path, () =>
-      submit(
+  const save = (
+    type: InputType,
+    path: string,
+    options: InputOptions,
+    id?: string,
+  ) =>
+    mutate(type, path, () => {
+      const settings = {
+        card_type: options.cardType,
+        crop: options.crop ?? false,
+        default_label: options.defaultLabel || null,
+      };
+      if (id)
+        return api(endpoints.inferencePaths.detail(id), {
+          method: "PATCH",
+          body: JSON.stringify(settings),
+        });
+      return submit(
         endpoints.inferencePaths.create,
         {
           path,
           input_type: type,
-          ...(type === "directory" && { card_type: cardType }),
+          ...settings,
           label: (path.split("/").filter(Boolean).pop() || path).slice(0, 120),
         },
         false,
-      ),
-    );
+      );
+    });
   const remove = (row: SavedInput) =>
     mutate(row.type, row.path, () =>
       row.id

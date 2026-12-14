@@ -27,12 +27,17 @@ export const inputTypes = {
 } as const;
 export type InputType = keyof typeof inputTypes;
 
-export type SavedInput = {
+export type InputOptions = {
+  cardType?: string;
+  crop?: boolean;
+  defaultLabel?: string | null;
+};
+
+export type SavedInput = InputOptions & {
   type: InputType;
   path: string;
   id?: string;
   label?: string;
-  cardType?: string;
 };
 
 export function readLegacyInputs(key: string): SavedInput[] {

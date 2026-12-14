@@ -71,14 +71,28 @@ export function DirectInferenceForm(
     card,
   );
 
-  async function updateSavedInput() {
-    const item = savedInputs[selectedInput];
+  const item = savedInputs[selectedInput];
+  const optionsChanged =
+    item &&
+    (item.cardType !== card ||
+      (item.crop ?? false) !== crop ||
+      (item.defaultLabel ?? "") !== label);
+  async function updateSavedInput(remove = false) {
     try {
-      if (item?.id) {
+      if (remove && item?.id) {
         if (!window.confirm(`Delete the saved entry for ${item.path}?`)) return;
         await library.remove(item);
       } else {
-        await library.save(inputType, inputPath.trim(), card);
+        await library.save(
+          inputType,
+          inputPath.trim(),
+          {
+            cardType: card,
+            crop,
+            defaultLabel: label,
+          },
+          item?.id,
+        );
       }
       setError("");
     } catch (cause) {
@@ -213,7 +227,9 @@ export function DirectInferenceForm(
                     const item = savedInputs[Number(event.target.value)];
                     setInputPath(item.path);
                     setInputType(item.type);
-                    if (item.cardType) setCard(item.cardType);
+                    setCard(item.cardType ?? "mykadfront");
+                    setCrop(item.crop ?? false);
+                    setLabel(item.defaultLabel ?? "");
                   }}
                 >
                   <option value="" disabled>
@@ -242,12 +258,22 @@ export function DirectInferenceForm(
               type="button"
               className="secondary"
               disabled={!inputPath.trim() || library.loading || library.busy}
-              onClick={updateSavedInput}
+              onClick={() => void updateSavedInput(!!item?.id)}
             >
               {savedInputs[selectedInput]?.id
                 ? "Delete saved path"
                 : "Save path on server"}
             </button>
+            {item?.id && optionsChanged && (
+              <button
+                type="button"
+                className="secondary"
+                disabled={library.loading || library.busy}
+                onClick={() => void updateSavedInput()}
+              >
+                Update saved options
+              </button>
+            )}
           </>
         )}
         {inputSource === "server" && inputType === "batch_config" && (

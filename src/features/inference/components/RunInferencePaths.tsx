@@ -32,7 +32,9 @@ export function RunInferencePaths({
   const [device, setDevice] = useState("cpu");
   const [adding, setAdding] = useState(false);
   const [type, setType] = useState<InputType>("csv_dir");
-  const [folderCard, setFolderCard] = useState("mykadfront");
+  const [pathCrop, setPathCrop] = useState(false);
+  const [pathLabel, setPathLabel] = useState("");
+  const [pathCard, setPathCard] = useState("mykadfront");
   const [path, setPath] = useState("");
   const [card, setCard] = useState("mykadfront");
   const [selected, setSelected] = useState<string[]>([]);
@@ -74,6 +76,8 @@ export function RunInferencePaths({
           input_type: item.type,
           input_path: item.path,
           card_type: runCard,
+          crop: item.crop ?? false,
+          default_label: item.defaultLabel || null,
           device,
           save_full_results: true,
         };
@@ -127,7 +131,11 @@ export function RunInferencePaths({
           onSubmit={(event) => {
             event.preventDefault();
             void edit(async () => {
-              await library.save(type, path.trim(), folderCard);
+              await library.save(type, path.trim(), {
+                cardType: pathCard,
+                crop: pathCrop,
+                defaultLabel: pathLabel,
+              });
               setPath("");
               setAdding(false);
             });
@@ -146,20 +154,39 @@ export function RunInferencePaths({
                 ))}
               </select>
             </Field>
-            {type === "directory" && (
-              <Field label="Folder card type">
-                <select
-                  value={folderCard}
-                  onChange={(event) => setFolderCard(event.target.value)}
-                >
-                  {Object.entries(cardLabels).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
+            <Field
+              label="Saved card type"
+              hint="Default for images and CSV rows without a card type."
+            >
+              <select
+                value={pathCard}
+                onChange={(event) => setPathCard(event.target.value)}
+              >
+                {Object.entries(cardLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Known label (optional)">
+              <select
+                value={pathLabel}
+                onChange={(event) => setPathLabel(event.target.value)}
+              >
+                <option value="">Unknown / use CSV labels</option>
+                <option value="genuine">Genuine</option>
+                <option value="tamper">Tampered</option>
+              </select>
+            </Field>
+            <label className="check-field">
+              <input
+                type="checkbox"
+                checked={pathCrop}
+                onChange={(event) => setPathCrop(event.target.checked)}
+              />
+              Crop cards before prediction
+            </label>
             <Field label="Server path" hint={inputTypes[type].hint}>
               <input
                 required
@@ -189,7 +216,7 @@ export function RunInferencePaths({
         <DeviceSelect value={device} onChange={setDevice} gpus={gpus} />
         <Field
           label="Fallback card type"
-          hint="Used when the CSV row and its folder supply no card type."
+          hint="Used for older saved paths that have no card type of their own."
         >
           <select
             value={card}
@@ -256,7 +283,10 @@ export function RunInferencePaths({
                         disabled={busy}
                         onClick={() =>
                           void edit(() =>
-                            library.save(item.type, item.path, card),
+                            library.save(item.type, item.path, {
+                              ...item,
+                              cardType: item.cardType ?? card,
+                            }),
                           )
                         }
                       >
