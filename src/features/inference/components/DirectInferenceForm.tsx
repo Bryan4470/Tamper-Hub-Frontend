@@ -1,10 +1,16 @@
+import { InferenceCheckpointFields } from "@/features/inference/components/InferenceCheckpointFields";
+import { useInferenceCheckpoint } from "@/hooks/useInferenceCheckpoint";
 import { InferenceUploadInput } from "@/features/inference/components/InferenceUploadInput";
 import { requestId } from "@/utils/requestId";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, submit } from "@/api/client";
+import type { useInferencePaths } from "@/hooks/useInferencePaths";
+import {
+  inputTypes,
+  type InputType,
+} from "@/features/inference/utils/inputPaths";
 import { endpoints } from "@/api/endpoints";
-import type { SavedCheckpointList } from "@/api/studioTypes";
 import type { HubProps } from "@/app/types";
 import { DeviceSelect } from "@/components/forms/DeviceSelect";
 import { BusyButton } from "@/components/ui/BusyButton";
@@ -16,66 +22,27 @@ import { ThresholdOverrideField } from "@/features/inference/components/Threshol
 
 import { inferenceName } from "@/features/inference/utils/runDescription";
 
-const inputTypes = {
-  image: {
-    label: "Single image",
-    placeholder: "/path/to/image.jpg",
-    hint: "Full path to one image on the server.",
-  },
-  directory: {
-    label: "Image folder",
-    placeholder: "/path/to/images",
-    hint: "Runs all supported images in this folder and its subfolders.",
-  },
-  csv: {
-    label: "CSV file",
-    placeholder: "/path/to/data.csv",
-    hint: "Requires an image_path column. Relative image paths are resolved from the CSV's folder.",
-  },
-  csv_dir: {
-    label: "CSV folder",
-    placeholder: "/path/to/csv_folder",
-    hint: "Runs every CSV in this folder and its subfolders. Each CSV needs an image_path column.",
-  },
-  batch_config: {
-    label: "Batch YAML",
-    placeholder: "/path/to/batch.yaml",
-    hint: "Runs the CSV files listed under csv_files in your batch YAML.",
-  },
-} as const;
-type InputType = keyof typeof inputTypes;
-
 export function DirectInferenceForm(
   props: Pick<HubProps, "models" | "gpus" | "busy" | "act" | "revision"> & {
+    library: ReturnType<typeof useInferencePaths>;
     initialModel: string;
     onCreated: (id: string) => void;
   },
 ) {
-  const saved = useRemote<SavedCheckpointList>(
-    endpoints.studio.checkpoints,
-    { items: [] },
-    props.revision,
-    60000,
-  );
-  const [modelSource, setModelSource] = useState<"saved" | "path">("saved");
-  const [modelChoice, setModelChoice] = useState(
-    props.initialModel ? `model:${props.initialModel}` : "",
-  );
-  const [checkpoint, setCheckpoint] = useState("");
-  const [config, setConfig] = useState("");
   const [inputSource, setInputSource] = useState("server");
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [inputType, setInputType] = useState<InputType>("directory");
   const [inputPath, setInputPath] = useState("");
+  const library = props.library;
+  const savedInputs = library.items;
+  const selectedInput = savedInputs.findIndex(
+    (item) => item.type === inputType && item.path === inputPath.trim(),
+  );
   const [card, setCard] = useState("mykadfront");
   const [crop, setCrop] = useState(false);
   const [device, setDevice] = useState("cpu");
   const [batchSize, setBatchSize] = useState(32);
   const [label, setLabel] = useState("");
-  const [thresholdOverride, setThresholdOverride] = useState<{
-    source: string;
-    value: string;
-  } | null>(null);
   const [output, setOutput] = useState("inference_out.csv");
   const [saveFull, setSaveFull] = useState(true);
   const [outputRoot, setOutputRoot] = useState<string | null>(null);
@@ -88,51 +55,36 @@ export function DirectInferenceForm(
   );
   const [name, setName] = useState("");
   const [error, setError] = useState("");
-  const savedCheckpoint = saved.data.items.find(
-    (item) => `saved:${item.id}` === modelChoice,
+  const selection = useInferenceCheckpoint(
+    props.models,
+    props.revision,
+    card,
+    props.initialModel,
   );
-  const selectedCheckpointPath =
-    savedCheckpoint?.checkpoint_path ||
-    props.models.find((item) => `model:${item.id}` === modelChoice)
-      ?.checkpoint_path;
-
-  const model =
-    modelSource === "path"
-      ? {
-          checkpoint_path: checkpoint.trim(),
-          config_path: config.trim() || null,
-        }
-      : savedCheckpoint
-        ? {
-            checkpoint_path: savedCheckpoint.checkpoint_path,
-            config_path: savedCheckpoint.config_path,
-          }
-        : { model_id: modelChoice.slice("model:".length) };
-
-  const defaultsPath =
-    model.model_id || model.checkpoint_path
-      ? endpoints.inference.defaults(model)
-      : null;
-  const thresholdSource = `${defaultsPath}:${card}`;
-  const threshold =
-    thresholdOverride?.source === thresholdSource
-      ? thresholdOverride.value
-      : "";
-
   const generatedName = inferenceName(
     inputSource === "server"
       ? inputPath
       : uploadFiles[0]?.webkitRelativePath.split("/")[0] ||
           uploadFiles[0]?.name ||
           "Uploaded images",
-    modelSource === "path"
-      ? checkpoint
-      : selectedCheckpointPath ||
-          props.models.find((item) => `model:${item.id}` === modelChoice)
-            ?.name ||
-          "",
+    selection.name,
     card,
   );
+
+  async function updateSavedInput() {
+    const item = savedInputs[selectedInput];
+    try {
+      if (item?.id) {
+        if (!window.confirm(`Delete the saved entry for ${item.path}?`)) return;
+        await library.remove(item);
+      } else {
+        await library.save(inputType, inputPath.trim(), card);
+      }
+      setError("");
+    } catch (cause) {
+      setError((cause as Error).message);
+    }
+  }
 
   function start(event: FormEvent) {
     event.preventDefault();
@@ -140,7 +92,7 @@ export function DirectInferenceForm(
     props.act(async () => {
       try {
         const body = {
-          ...model,
+          ...selection.model,
           name: name.trim() || generatedName,
           input_type: inputType,
           input_path: inputPath.trim(),
@@ -149,7 +101,7 @@ export function DirectInferenceForm(
           device,
           batch_size: batchSize,
           default_label: label || null,
-          threshold: threshold === "" ? null : Number(threshold),
+          threshold: selection.thresholdValue,
           output_name: saveFull ? "inference_out.csv" : output.trim(),
           save_full_results: saveFull,
           output_root: saveFull ? outputRoot?.trim() || null : null,
@@ -192,79 +144,7 @@ export function DirectInferenceForm(
         <div className="section-label">
           <span className="section-number">1</span> Choose a checkpoint
         </div>
-        <Field label="Checkpoint source">
-          <select
-            value={modelSource}
-            onChange={(event) =>
-              setModelSource(event.target.value as "saved" | "path")
-            }
-          >
-            <option value="saved">Choose a saved checkpoint</option>
-            <option value="path">Enter a checkpoint path</option>
-          </select>
-        </Field>
-        {modelSource === "saved" ? (
-          <>
-            <Field label="Saved checkpoint">
-              <select
-                required
-                value={modelChoice}
-                onChange={(event) => setModelChoice(event.target.value)}
-              >
-                <option value="">Choose a checkpoint</option>
-                <optgroup label="Models">
-                  {props.models.map((model) => (
-                    <option key={model.id} value={`model:${model.id}`}>
-                      {model.name}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Training checkpoints">
-                  {saved.data.items.map((item) => (
-                    <option key={item.id} value={`saved:${item.id}`}>
-                      {item.run_name} · {item.name}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
-            </Field>
-            {selectedCheckpointPath && (
-              <p className="notice">
-                Checkpoint file: <code>{selectedCheckpointPath}</code>
-              </p>
-            )}
-            <Notice error>{saved.error}</Notice>
-            {!saved.loading &&
-              !props.models.length &&
-              !saved.data.items.length && (
-                <p className="muted">
-                  No saved checkpoints found. Select “Enter a checkpoint path”
-                  above.
-                </p>
-              )}
-          </>
-        ) : (
-          <div className="form-grid">
-            <Field label="Checkpoint file">
-              <input
-                required
-                value={checkpoint}
-                onChange={(event) => setCheckpoint(event.target.value)}
-                placeholder="/path/to/checkpoint.pth"
-              />
-            </Field>
-            <Field
-              label="Configuration file (optional)"
-              hint="Uses config.yaml beside the checkpoint or in its run folder; otherwise the server's default config."
-            >
-              <input
-                value={config}
-                onChange={(event) => setConfig(event.target.value)}
-                placeholder="Auto-detect config.yaml"
-              />
-            </Field>
-          </div>
-        )}
+        <InferenceCheckpointFields {...selection.fields} />
         <div className="section-label">
           <span className="section-number">2</span> Choose your input
         </div>
@@ -324,14 +204,51 @@ export function DirectInferenceForm(
           </Field>
         </div>
         {inputSource === "server" && (
-          <Field label="Input path on server" hint={inputTypes[inputType].hint}>
-            <input
-              required
-              value={inputPath}
-              onChange={(event) => setInputPath(event.target.value)}
-              placeholder={inputTypes[inputType].placeholder}
-            />
-          </Field>
+          <>
+            {savedInputs.length > 0 && (
+              <Field label="Saved input paths">
+                <select
+                  value={selectedInput < 0 ? "" : selectedInput}
+                  onChange={(event) => {
+                    const item = savedInputs[Number(event.target.value)];
+                    setInputPath(item.path);
+                    setInputType(item.type);
+                    if (item.cardType) setCard(item.cardType);
+                  }}
+                >
+                  <option value="" disabled>
+                    Choose a saved path
+                  </option>
+                  {savedInputs.map((item, index) => (
+                    <option key={index} value={index}>
+                      {inputTypes[item.type].label} · {item.path}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <Field
+              label="Input path on server"
+              hint={inputTypes[inputType].hint}
+            >
+              <input
+                required
+                value={inputPath}
+                onChange={(event) => setInputPath(event.target.value)}
+                placeholder={inputTypes[inputType].placeholder}
+              />
+            </Field>
+            <button
+              type="button"
+              className="secondary"
+              disabled={!inputPath.trim() || library.loading || library.busy}
+              onClick={updateSavedInput}
+            >
+              {savedInputs[selectedInput]?.id
+                ? "Delete saved path"
+                : "Save path on server"}
+            </button>
+          </>
         )}
         {inputSource === "server" && inputType === "batch_config" && (
           <details className="inner-details">
@@ -458,17 +375,12 @@ export function DirectInferenceForm(
               </select>
             </Field>
             <ThresholdOverrideField
-              key={thresholdSource}
-              defaultsPath={defaultsPath}
-              card={card}
-              override={threshold}
-              onChange={(value) =>
-                setThresholdOverride({ source: thresholdSource, value })
-              }
+              key={selection.thresholdSource}
+              {...selection.thresholdProps}
             />
           </div>
         </details>
-        <Notice error>{error}</Notice>
+        <Notice error>{error || library.error}</Notice>
         <p className="muted">
           Results are saved automatically. You can follow progress in Jobs and
           download the predictions here.
@@ -481,8 +393,7 @@ export function DirectInferenceForm(
           disabled={
             (inputSource === "server"
               ? !inputPath.trim()
-              : !uploadFiles.length) ||
-            (modelSource === "path" ? !checkpoint.trim() : !modelChoice)
+              : !uploadFiles.length) || !selection.ready
           }
         >
           Run inference

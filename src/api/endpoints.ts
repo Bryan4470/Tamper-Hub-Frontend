@@ -1,3 +1,4 @@
+import type { MetadataFilter } from "@/api/inferenceReportTypes";
 import type { ReportSource } from "@/api/inferenceReportTypes";
 
 function reportQuery(source: ReportSource) {
@@ -5,6 +6,26 @@ function reportQuery(source: ReportSource) {
   if (source.runId) query.set("run_id", source.runId);
   if (source.path) query.set("path", source.path);
   if (source.artifactId) query.set("artifact_id", source.artifactId);
+  if (source.threshold !== undefined)
+    query.set("threshold", String(source.threshold));
+  return query;
+}
+
+function selectionQuery(
+  source: ReportSource,
+  outcome: string,
+  search: string,
+  csv?: string,
+  metadata?: MetadataFilter,
+) {
+  const query = reportQuery(source);
+  query.set("outcome", outcome);
+  query.set("q", search);
+  if (csv !== undefined) query.set("source_csv", csv);
+  if (metadata) {
+    query.set("metadata_field", metadata.field);
+    query.set("metadata_value", metadata.value);
+  }
   return query;
 }
 
@@ -40,14 +61,27 @@ export const endpoints = {
     options: "/inference-report/options",
     detail: (source: ReportSource) =>
       `/inference-report?${reportQuery(source)}`,
+    threshold: (source: ReportSource) =>
+      `/inference-report/threshold?${reportQuery(source)}`,
+    metadata: (source: ReportSource) =>
+      `/inference-report/metadata?${reportQuery(source)}`,
     rows: (
       source: ReportSource,
       offset: number,
       outcome: string,
       search: string,
       csv?: string,
+      metadata?: MetadataFilter,
     ) =>
-      `/inference-report/rows?${reportQuery(source)}&${new URLSearchParams({ offset: String(offset), limit: "24", outcome, q: search, ...(csv !== undefined ? { source_csv: csv } : {}) })}`,
+      `/inference-report/rows?${selectionQuery(source, outcome, search, csv, metadata)}&offset=${offset}&limit=24`,
+    gradcamBatch: (
+      source: ReportSource,
+      outcome = "",
+      search = "",
+      csv?: string,
+      metadata?: MetadataFilter,
+    ) =>
+      `/inference-report/gradcam-batch?${selectionQuery(source, outcome, search, csv, metadata)}`,
     image: (source: ReportSource, index: number) =>
       `/inference-report/image?${reportQuery(source)}&index=${index}`,
     file: (source: ReportSource, name: string) =>
@@ -56,15 +90,25 @@ export const endpoints = {
       `/inference-report/archive?${reportQuery(source)}`,
   },
   studio: {
-    list: "/studio-api/v1/runs",
+    trainingRuns: "/studio-api/v1/runs?kind=training",
     checkpoints: "/studio-api/v1/checkpoints",
     detail: (id: string) => `/studio-api/v1/runs/${encodeURIComponent(id)}`,
     epochs: (id: string) =>
       `/studio-api/v1/runs/${encodeURIComponent(id)}/epochs`,
     scoreDistribution: (id: string, artifact: string) =>
       `/studio-api/v1/runs/${encodeURIComponent(id)}/score-distribution?${new URLSearchParams({ artifact })}`,
-    performance: (id: string, artifact: string) =>
-      `/studio-api/v1/runs/${encodeURIComponent(id)}/performance?${new URLSearchParams({ artifact })}`,
+    leaderboard: (
+      id: string,
+      artifact: string,
+      thresholds: Record<string, string>,
+    ) =>
+      `/studio-api/v1/runs/${encodeURIComponent(id)}/leaderboard?${new URLSearchParams({ artifact, ...thresholds })}`,
+    performance: (
+      id: string,
+      artifact: string,
+      thresholds: Record<string, string> = {},
+    ) =>
+      `/studio-api/v1/runs/${encodeURIComponent(id)}/performance?${new URLSearchParams({ artifact, ...thresholds })}`,
     distribution: (id: string) =>
       `/studio-api/v1/runs/${encodeURIComponent(id)}/distribution`,
     table: (
@@ -82,15 +126,17 @@ export const endpoints = {
       source: string,
       cell: string,
       offset: number,
+      thresholds: Record<string, string> = {},
     ) =>
-      `/studio-api/v1/runs/${encodeURIComponent(id)}/table?${new URLSearchParams({ artifact, source_csv: source, confusion: cell, offset: String(offset), limit: "12" })}`,
+      `/studio-api/v1/runs/${encodeURIComponent(id)}/table?${new URLSearchParams({ artifact, ...thresholds, source_csv: source, confusion: cell, offset: String(offset), limit: "12" })}`,
     gradcamBatch: (
       id: string,
       artifact: string,
       source: string,
       cell: string,
+      thresholds: Record<string, string> = {},
     ) =>
-      `/studio-api/v1/runs/${encodeURIComponent(id)}/gradcam-batch?${new URLSearchParams({ artifact, source_csv: source, confusion: cell })}`,
+      `/studio-api/v1/runs/${encodeURIComponent(id)}/gradcam-batch?${new URLSearchParams({ artifact, ...thresholds, source_csv: source, confusion: cell })}`,
     predictionImage: (id: string, artifact: string, index: number) =>
       `/studio-api/v1/runs/${encodeURIComponent(id)}/image?${new URLSearchParams({ artifact, index: String(index) })}`,
     download: (id: string, artifact: string) =>
@@ -129,6 +175,8 @@ export const endpoints = {
       `/training-runs/${encodeURIComponent(id)}/checkpoints`,
   },
   inference: {
+    fraudType: (id: string) =>
+      `/inference-runs/${encodeURIComponent(id)}/fraud-type`,
     ...resource("/inference-runs"),
     direct: "/inference-runs/direct",
     upload: "/inference-runs/upload",
@@ -147,7 +195,10 @@ export const endpoints = {
     predictions: (id: string, offset = 0, limit = 25) =>
       `/inference-runs/${encodeURIComponent(id)}/predictions?limit=${limit}&offset=${offset}`,
   },
-  inferencePaths: resource("/inference-paths"),
+  inferencePaths: {
+    ...resource("/inference-paths"),
+    page: (offset: number) => `/inference-paths?limit=1000&offset=${offset}`,
+  },
   predictions: {
     ...resource("/predictions"),
     image: (id: string) => `/predictions/${encodeURIComponent(id)}/image`,

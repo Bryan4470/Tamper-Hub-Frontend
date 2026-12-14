@@ -1090,6 +1090,12 @@ main:focus {
   gap: 12px;
   margin: 17px 0 4px;
 }
+.form-actions.report-threshold {
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-start;
+  margin: 0 0 16px;
+}
 .form-actions > span {
   margin-right: auto;
   color: #6b7280;
@@ -2292,6 +2298,8 @@ progress::-moz-progress-bar {
   gap: 16px;
 }
 .report-image-card {
+  border: 1px solid var(--border, #e0e4e8);
+  border-radius: 10px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -2771,4 +2779,34 @@ progress::-moz-progress-bar {
 }
 .score-tamper {
   color: #fb923c;
+}
+
+.report-image-open {
+  display: grid;
+  gap: 0.65rem;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+}
+.capture-details {
+  margin-top: 0.65rem;
+  font-size: 0.85rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.capture-details summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.capture-details dl {
+  margin: 0.75rem 0;
+}
+.capture-details dt {
+  font-weight: 600;
+}
+.capture-details dd {
+  margin: 0 0 0.5rem;
 }

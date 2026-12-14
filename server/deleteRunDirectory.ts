@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { rm } from "node:fs/promises";
+import { lstat, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
 import { promisify } from "node:util";
 
@@ -13,7 +13,13 @@ const docker = async (args: string[]) => {
 export async function deleteRunDirectory(
   directory: string,
   revalidate: () => Promise<void>,
-  dependencies = { remove, docker },
+  dependencies: {
+    remove: typeof remove;
+    docker: typeof docker;
+    stat?: (
+      path: string,
+    ) => Promise<{ uid: number; gid: number; isDirectory(): boolean }>;
+  } = { remove, docker },
 ) {
   if (!isAbsolute(directory) || directory === "/" || directory.includes(","))
     throw new Error("Invalid run directory for deletion.");
@@ -25,17 +31,15 @@ export async function deleteRunDirectory(
       code === "EROFS" && process.env.TAMPER_STUDIO_DELETE_READONLY === "1";
     if (code !== "EACCES" && code !== "EPERM" && !readOnlyFallback) throw error;
     await revalidate();
-    try {
-      await dependencies.docker([
+    const cleanup = (identity: string[]) =>
+      dependencies.docker([
         "run",
         "--rm",
         "--pull=never",
         "--network=none",
         "--read-only",
-        "--user=0:0",
         "--cap-drop=ALL",
-        "--cap-add=DAC_OVERRIDE",
-        "--cap-add=FOWNER",
+        ...identity,
         "--security-opt=no-new-privileges",
         "--mount",
         `type=bind,src=${dirname(directory)},dst=/runs`,
@@ -45,10 +49,35 @@ export async function deleteRunDirectory(
         "--",
         `/runs/${basename(directory)}`,
       ]);
-    } catch (reason) {
-      throw new Error(
-        `Run folder deletion needs Docker access and a local deletion image. Docker cleanup failed: ${(reason as Error).message}`,
-      );
+    try {
+      await cleanup([
+        "--user=0:0",
+        "--cap-add=DAC_OVERRIDE",
+        "--cap-add=FOWNER",
+      ]);
+    } catch (error) {
+      const stderr = (error as { stderr?: string }).stderr ?? "";
+      if (!/^rm: .*Permission denied/im.test(stderr)) {
+        throw new Error(`Docker cleanup failed: ${(error as Error).message}`);
+      }
+      await revalidate();
+      const stat = dependencies.stat ?? lstat;
+      const [run, parent] = await Promise.all([
+        stat(directory),
+        stat(dirname(directory)),
+      ]);
+      if (!run.isDirectory() || !parent.isDirectory())
+        throw new Error("Run directory changed. Refresh and retry.");
+      try {
+        await cleanup([
+          `--user=${run.uid}:${run.gid}`,
+          `--group-add=${parent.gid}`,
+        ]);
+      } catch (reason) {
+        throw new Error(
+          `Docker cleanup as the run owner failed: ${(reason as Error).message}`,
+        );
+      }
     }
   }
 }

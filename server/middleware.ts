@@ -201,17 +201,38 @@ export function studioMiddleware(
           url.searchParams.get("artifact") || "",
           source,
           url.searchParams.get("confusion") || "",
+          url.searchParams,
         )
         .then((batch) => json(200, batch))
         .catch((error: Error) => json(400, { detail: error.message }));
       return;
     }
-    const deleteMatch = /^\/studio-api\/v1\/runs\/([a-f0-9]{24})$/.exec(
+    const runMatch = /^\/studio-api\/v1\/runs\/([a-f0-9]{24})$/.exec(
       url.pathname,
     );
-    if (deleteMatch && req.method === "DELETE") {
+    if (runMatch && req.method === "PATCH") {
+      const update = async () => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 4096) {
+            json(413, { detail: "Run name request is too large." });
+            return;
+          }
+          chunks.push(Buffer.from(chunk));
+        }
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        json(200, await reader.renameRun(runMatch[1], body?.name));
+      };
+      void update().catch((error: Error) =>
+        json(400, { detail: error.message }),
+      );
+      return;
+    }
+    if (runMatch && req.method === "DELETE") {
       void reader
-        .deleteRun(deleteMatch[1], async (directory) => {
+        .deleteRun(runMatch[1], async (directory) => {
           for (let offset = 0; ; offset += 100) {
             const base = process.env.TAMPER_API_URL || "http://127.0.0.1:7501";
             const response = await fetch(
@@ -262,7 +283,10 @@ export function studioMiddleware(
     }
     const handle = async () => {
       if (url.pathname === "/studio-api/v1/runs") {
-        json(200, await reader.list());
+        json(
+          200,
+          await reader.list(url.searchParams.get("kind") === "training"),
+        );
         return;
       }
       if (url.pathname === "/studio-api/v1/checkpoints") {
@@ -270,7 +294,7 @@ export function studioMiddleware(
         return;
       }
       const match =
-        /^\/studio-api\/v1\/runs\/([a-f0-9]{24})(?:\/(table|download|distribution|score-distribution|epochs|performance|image))?$/.exec(
+        /^\/studio-api\/v1\/runs\/([a-f0-9]{24})(?:\/(table|leaderboard|download|distribution|score-distribution|epochs|performance|image))?$/.exec(
           url.pathname,
         );
       if (!match) {
@@ -296,7 +320,21 @@ export function studioMiddleware(
         return;
       }
       if (action === "performance") {
-        json(200, await reader.performance(id, artifact));
+        json(200, await reader.performance(id, artifact, url.searchParams));
+        return;
+      }
+      if (action === "leaderboard") {
+        const controller = new AbortController();
+        res.once("close", () => controller.abort());
+        json(
+          200,
+          await reader.leaderboard(
+            id,
+            artifact,
+            url.searchParams,
+            controller.signal,
+          ),
+        );
         return;
       }
       if (action === "table") {

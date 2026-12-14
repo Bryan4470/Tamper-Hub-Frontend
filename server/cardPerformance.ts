@@ -127,6 +127,33 @@ export function predictionValues(row: ResultRow) {
   return { truth, prediction, score, threshold };
 }
 
+export function applyCardThreshold(
+  row: ResultRow,
+  thresholds: ReadonlyMap<string, number>,
+  csv?: string,
+): ResultRow {
+  if (!thresholds.size) return row;
+  const folderCard = (csv ?? sourceCsv(row))
+    .toLowerCase()
+    .split(/[\\/]/)
+    .find((part) => /^mykad(front|back)(_2026)?$/.test(part));
+  const card =
+    folderCard ||
+    String(row.card_type ?? "")
+      .trim()
+      .toLowerCase();
+  const cutoff = thresholds.get(card.replace(/_2026$/, ""));
+  if (cutoff === undefined) return row;
+  const { score } = predictionValues(row);
+  const decision = score === null ? null : Number(score >= cutoff);
+  return {
+    ...row,
+    threshold: cutoff,
+    prediction_index: decision,
+    prediction: decision === null ? null : decision ? "tamper" : "genuine",
+  };
+}
+
 export function confusionCell(row: ResultRow): string {
   const { truth, prediction } = predictionValues(row);
   if (truth === null || prediction === null) return "excluded";
@@ -143,6 +170,7 @@ export async function cardPerformance(
   rows: AsyncIterable<ResultRow>,
   checkpoint: string,
   split: string,
+  thresholds: ReadonlyMap<string, number> = new Map(),
 ): Promise<CardPerformance> {
   const overall = group();
   const groups = new Map<string, Group>();
@@ -166,7 +194,9 @@ export async function cardPerformance(
     const csv = sourceCsv(row);
     const dataset = datasets.get(csv) || group();
     datasets.set(csv, dataset);
-    const { truth, prediction, score, threshold } = predictionValues(row);
+    const { truth, score, threshold, prediction } = predictionValues(
+      applyCardThreshold(row, thresholds, csv),
+    );
     for (const target of [overall, value, dataset]) {
       target.num_samples++;
       if (truth === null || prediction === null) {

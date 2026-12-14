@@ -287,7 +287,8 @@ test("training run checkpoint scores load directly and training scores are never
           evaluated: 200,
           excluded: 0,
           mismatched: 0,
-          cards: { mykadfront: cards.mykadfront },
+          cards: { mykadfront: cards.mykadfront, mykadback: cards.mykadback },
+          thresholds: { mykadfront: 0.6, mykadback: 0.35 },
         },
       });
     }
@@ -326,12 +327,28 @@ test("training run checkpoint scores load directly and training scores are never
   await expect(panel).toContainText(
     "val_eval_results/predictions/epoch_2.csv.gz",
   );
+  const cutoff = panel.getByLabel("Score threshold", { exact: true });
+  const cardType = panel.getByLabel("Score card type");
+  await expect(cutoff).toHaveValue("0.6");
+  await cardType.selectOption("mykadback");
+  await expect(cutoff).toHaveValue("0.35");
+  await cutoff.fill("0.82");
+  await cardType.selectOption("mykadfront");
+  await expect(cutoff).toHaveValue("0.6");
   await panel
     .getByRole("button", { name: "Preview recommended score threshold" })
     .click();
   await expect(
     panel.getByLabel("Score threshold", { exact: true }),
   ).toHaveValue("0.10000000000000002");
+  await cardType.selectOption("mykadback");
+  await expect(cutoff).toHaveValue("0.82");
+  await panel
+    .getByRole("button", { name: "Reset mykadback threshold" })
+    .click();
+  await expect(cutoff).toHaveValue("0.35");
+  await cardType.selectOption("mykadfront");
+  await expect(cutoff).toHaveValue("0.10000000000000002");
   await panel.getByLabel("Score dataset split").selectOption("training");
   await expect(panel).toContainText(
     "Training-set prediction scores were not saved",

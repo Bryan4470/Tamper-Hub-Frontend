@@ -105,5 +105,6 @@ export type SavedScoreDistribution = {
   evaluated: number;
   excluded: number;
   mismatched: number;
+  thresholds?: Record<string, number | null>;
   cards: Record<string, { score: number; genuine: number; tamper: number }[]>;
 };

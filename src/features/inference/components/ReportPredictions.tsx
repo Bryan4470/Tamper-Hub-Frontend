@@ -1,3 +1,6 @@
+import { ReportGradcamButton } from "@/features/inference/components/ReportGradcamButton";
+import { CaptureDetails } from "@/features/inference/components/CaptureDetails";
+import type { MetadataFilter } from "@/api/inferenceReportTypes";
 import type { HubProps } from "@/app/types";
 import { useState } from "react";
 import { endpoints } from "@/api/endpoints";
@@ -29,6 +32,7 @@ export function ReportPredictions({
   initialOutcome = "",
   csv,
   gallery = false,
+  metadata,
 }: {
   source: ReportSource;
   go: HubProps["go"];
@@ -37,6 +41,7 @@ export function ReportPredictions({
   initialOutcome?: string;
   csv?: string;
   gallery?: boolean;
+  metadata?: MetadataFilter;
 }) {
   const [outcome, setOutcome] = useState(errors ? "errors" : initialOutcome);
   const [search, setSearch] = useState("");
@@ -49,10 +54,18 @@ export function ReportPredictions({
       gallery ? initialOutcome : outcome,
       search,
       csv,
+      metadata,
     ),
     { items: [], total: 0 },
     0,
     30000,
+  );
+  const batchPath = endpoints.inferenceReport.gradcamBatch(
+    source,
+    gallery ? initialOutcome : outcome,
+    search,
+    csv,
+    metadata,
   );
   return (
     <div>
@@ -93,6 +106,16 @@ export function ReportPredictions({
           </Field>
         )}
       </div>
+      {!selected && (
+        <ReportGradcamButton
+          key={batchPath}
+          path={batchPath}
+          go={go}
+          provenance={provenance}
+          disabled={rows.loading || !!rows.error || !rows.data.total}
+          label={`Run Grad-CAM for all ${rows.data.total} matching images`}
+        />
+      )}
       <Notice error>{rows.error}</Notice>
       {!selected &&
         (rows.loading ? (
@@ -107,22 +130,26 @@ export function ReportPredictions({
             {errors || gallery ? (
               <div className="report-image-grid">
                 {rows.data.items.map((row) => (
-                  <button
-                    type="button"
-                    className="report-image-card"
-                    key={row.row_index}
-                    onClick={() => setSelected(row)}
-                  >
-                    <SampleImage
-                      path={endpoints.inferenceReport.image(
-                        source,
-                        row.row_index,
-                      )}
-                    />
-                    <strong>{outcomeNames[row.outcome]}</strong>
-                    <span>{row.image_path.split("/").pop()}</span>
-                    <small>Tamper probability: {pct(row.prob_tampered)}</small>
-                  </button>
+                  <article className="report-image-card" key={row.row_index}>
+                    <button
+                      type="button"
+                      className="report-image-open"
+                      onClick={() => setSelected(row)}
+                    >
+                      <SampleImage
+                        path={endpoints.inferenceReport.image(
+                          source,
+                          row.row_index,
+                        )}
+                      />
+                      <strong>{outcomeNames[row.outcome]}</strong>
+                      <span>{row.image_path.split("/").pop()}</span>
+                      <small>
+                        Tamper probability: {pct(row.prob_tampered)}
+                      </small>
+                    </button>
+                    <CaptureDetails row={row} />
+                  </article>
                 ))}
               </div>
             ) : (
@@ -148,6 +175,7 @@ export function ReportPredictions({
                           >
                             {row.image_path.split("/").pop()}
                           </button>
+                          <CaptureDetails row={row} />
                         </td>
                         <td>{row.ground_truth || "Unknown"}</td>
                         <td>{row.prediction || "N/A"}</td>
@@ -174,6 +202,7 @@ export function ReportPredictions({
             path={endpoints.inferenceReport.image(source, selected.row_index)}
           />
           <p className="result-path">{selected.image_path}</p>
+          <CaptureDetails row={selected} />
           <button
             className="secondary"
             onClick={() =>

@@ -151,12 +151,18 @@ test("each selected run ranks its own evaluation epochs for the same CSV", async
     error: "",
   }));
   const reads: string[] = [];
+  let epochLists = 0;
+  let release!: () => void;
+  const slowCheckpoint = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.clock.install();
   await page.route("**/api/v1/**", (route) =>
     route.fulfill({
       json: { items: [], roots: [], warnings: [], workers: [], gpus: [] },
     }),
   );
-  await page.route("**/studio-api/v1/**", (route) => {
+  await page.route("**/studio-api/v1/**", async (route) => {
     expect(route.request().method()).toBe("GET");
     const url = new URL(route.request().url());
     const path = url.pathname;
@@ -166,6 +172,7 @@ test("each selected run ranks its own evaluation epochs for the same CSV", async
     if (run && path.endsWith(`/runs/${run.id}`))
       json = { run, artifacts: [], history: [], metrics: {}, warnings: [] };
     if (run && path.endsWith("/epochs")) {
+      epochLists++;
       reads.push(run.id);
       json = {
         warnings: [],
@@ -183,8 +190,19 @@ test("each selected run ranks its own evaluation epochs for the same CSV", async
     if (run && path.endsWith("/performance")) {
       reads.push(run.id);
       const epoch = Number(url.searchParams.get("artifact")?.slice(-1));
-      const fn =
-        run.id === "first" ? (epoch === 1 ? 1 : 4) : epoch === 1 ? 3 : 0;
+      if (epoch === 2) await slowCheckpoint;
+      const custom =
+        url.searchParams.get("mykadfront") === "0.75" &&
+        url.searchParams.get("mykadback") === "0.25";
+      const fn = custom
+        ? 3 - epoch
+        : run.id === "first"
+          ? epoch === 1
+            ? 1
+            : 4
+          : epoch === 1
+            ? 3
+            : 0;
       json = {
         datasets: [
           {
@@ -210,6 +228,12 @@ test("each selected run ranks its own evaluation epochs for the same CSV", async
     .click();
   await page.getByRole("button", { name: /first training run/ }).click();
   await page.getByRole("tab", { name: "Best epochs per CSV" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "1 of 2 checkpoints read" }),
+  ).toBeVisible();
+  const listsBeforeRefresh = epochLists;
+  await page.clock.fastForward(65000);
+  release();
   const section = page.getByRole("region", { name: "Best epoch per CSV" });
   await expect(
     section.getByRole("button", { name: "epoch_1", exact: true }),
@@ -218,6 +242,17 @@ test("each selected run ranks its own evaluation epochs for the same CSV", async
     section.getByRole("button", { name: "epoch_2", exact: true }),
   ).toHaveCount(0);
   expect(reads.every((id) => id === "first")).toBe(true);
+  expect(epochLists).toBe(listsBeforeRefresh);
+  await page.getByLabel("mykadfront threshold").fill("0.75");
+  await page.getByLabel("mykadback threshold").fill("0.25");
+  await page.getByRole("button", { name: "Apply thresholds" }).click();
+  await expect(
+    section.getByRole("button", { name: "epoch_2", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Restore saved thresholds" }).click();
+  await expect(
+    section.getByRole("button", { name: "epoch_1", exact: true }),
+  ).toBeVisible();
   reads.length = 0;
   await page.getByRole("button", { name: /second training run/ }).click();
   await page.getByRole("tab", { name: "Best epochs per CSV" }).click();

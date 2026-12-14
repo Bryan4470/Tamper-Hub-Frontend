@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import {
   mkdtemp,
+  rename,
   mkdir,
   writeFile,
   rm,
@@ -60,7 +61,7 @@ async function fixture(t: TestContext) {
     await writeFile(dest, value);
     return dest;
   };
-  const reader = createStudioReader(roots);
+  const reader = createStudioReader(roots, join(project, "names"));
   return { roots, put, reader };
 }
 
@@ -287,7 +288,7 @@ test("malformed CSVs are errors, not silently missing or zero metrics", async (t
   }
 });
 
-test("HTTP reader is read-only, blocks foreign origins, and downloads exact CSV bytes", async (t) => {
+test("HTTP reader blocks foreign origins, streams exact CSV bytes and renames training runs", async (t) => {
   const { put, reader } = await fixture(t);
   const file = await put(
     "results/run/inference_out.csv",
@@ -322,6 +323,27 @@ test("HTTP reader is read-only, blocks foreign origins, and downloads exact CSV 
     download.headers.get("content-disposition")?.includes("attachment"),
   );
   assert.equal(await download.text(), await readFile(file, "utf8"));
+  await put("checkpoints/training/config.yaml", "training: {}");
+  const training = (await reader.list()).items.find(
+    (run) => run.kind === "training",
+  )!;
+  const url = base + "/" + training.id;
+  const patch = {
+    method: "PATCH",
+    body: JSON.stringify({ name: "Saved baseline" }),
+  };
+  assert.equal(
+    (
+      await fetch(url, {
+        ...patch,
+        headers: { Origin: "https://other.invalid" },
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await fetch(url, { ...patch, body: "{}" })).status, 400);
+  assert.equal((await fetch(url, patch)).status, 200);
+  assert.equal((await (await fetch(url)).json()).run.name, "Saved baseline");
 });
 
 test("does not list incomplete inference exports", async (t) => {
@@ -503,8 +525,8 @@ test("CSV image drilldown matches confusion counts and rejects escaped image pat
   ];
   await put(
     "checkpoints/images/eval_results/predictions/epoch_1.csv",
-    "image_path,source_csv,ground_truth,prediction,checkpoint,split\n" +
-      values.map((row) => row.join(",")).join("\n") +
+    "image_path,source_csv,ground_truth,prediction,checkpoint,split,prob_tampered\n" +
+      values.map((row) => [...row, 0.5].join(",")).join("\n") +
       "\n",
   );
   const run = (await reader.list()).items[0];
@@ -530,6 +552,18 @@ test("CSV image drilldown matches confusion counts and rejects escaped image pat
     assert.equal(result.total, csv[cell]);
     assert.equal(result.items[0].confusion_cell, cell);
   }
+  const custom = new URLSearchParams({
+    mykadfront: "0.75",
+    mykadback: "0.3",
+    confusion: "fn",
+    source_csv: "/mykadfront/a.csv",
+  });
+  const tuned = await reader.performance(run.id, artifact.id, custom);
+  const misses = await reader.table(run.id, artifact.id, custom);
+  assert.equal(misses.total, 2);
+  assert.equal(misses.total, tuned.overall.fn);
+  assert.equal(misses.items[0].threshold, 0.75);
+  assert.equal(misses.items[0].prediction, "genuine");
   assert.equal(
     (await reader.predictionImage(run.id, artifact.id, "1")).path,
     image,
@@ -710,4 +744,109 @@ test("checkpoint score distributions read full gzip artifacts and discover expli
     () => reader.scoreDistribution(run.id, "missing"),
     /not found/,
   );
+});
+
+test("renaming a saved run persists across discovery and preserves checkpoint identity", async (t) => {
+  const { roots, put, reader } = await fixture(t);
+  await put("legacy-checkpoints/run/config.yaml", "training: {}");
+  await put("legacy-checkpoints/run/checkpoints/epoch_1.pth", "weights");
+  const [before] = (await reader.checkpoints()).items;
+  await assert.rejects(reader.renameRun(before.run_id, "   "), /run name/);
+  await reader.renameRun(before.run_id, "  My model run  ");
+  const fresh = createStudioReader(roots, join(roots.project, "names"));
+  const [after] = (await fresh.checkpoints()).items;
+  assert.deepEqual(after, { ...before, run_name: "My model run" });
+  assert.equal((await fresh.detail(before.run_id)).run.name, after.run_name);
+});
+
+test("moved training folder keeps the original run and checkpoint IDs", async (t) => {
+  const { roots, put, reader } = await fixture(t);
+  await put("checkpoints/original/config.yaml", "training: {}");
+  await put("checkpoints/original/checkpoints/epoch_1.pth", "weights");
+  const [before] = (await reader.checkpoints()).items;
+  const original = join(roots.checkpoints, "original");
+  const moved = join(roots.checkpoints, "renamed");
+  await rename(original, moved);
+  await symlink("renamed", original);
+  await put(
+    "checkpoints/renamed/.tamper-hub-identity.json",
+    JSON.stringify({ originalFolder: "original" }),
+  );
+  const after = await reader.checkpoints();
+  assert.equal(after.items.length, 1);
+  assert.equal(after.items[0].id, before.id);
+  assert.equal(after.items[0].run_id, before.run_id);
+  assert.equal(
+    after.items[0].checkpoint_path,
+    join(moved, "checkpoints/epoch_1.pth"),
+  );
+  assert.equal((await reader.detail(before.run_id)).run.directory, moved);
+});
+
+test("thresholds rerank all eligible checkpoints for the selected leaderboard and split", async (t) => {
+  const { put, reader } = await fixture(t);
+  const dir = "checkpoints/run";
+  await put(
+    dir + "/config.yaml",
+    "evaluation: {frr_constraint_threshold: 0.5, far_constraint_threshold: 0.5}",
+  );
+  const header = "checkpoint,epoch,tp,tn,fp,fn\n";
+  const board = dir + "/eval_results/";
+  await put(
+    board + "checkpoint_summary.csv",
+    header + "epoch_1,1,2,2,0,0\nepoch_2,2,2,1,1,0\nepoch_3,3,2,2,0,0\n",
+  );
+  const rules = ["far_under_frr", "production", "by_far", "by_f2", "balanced"];
+  for (const rule of rules)
+    await put(
+      board + "leaderboard_" + rule + ".csv",
+      header + "epoch_1,1,2,2,0,0\n",
+    );
+  const predictions = "card_type,ground_truth,prediction,prob_tampered\n";
+  await put(
+    board + "predictions/epoch_1.csv",
+    predictions +
+      "mykadfront,tamper,tamper,0.4\nmykadfront,tamper,tamper,0.8\nmykadback,genuine,genuine,0.99\nmykadback,genuine,genuine,0.01\n",
+  );
+  await put(
+    board + "predictions/epoch_2.csv.gz",
+    gzipSync(
+      predictions +
+        "mykadfront_2026,tamper,genuine,0.6\nmykadfront,tamper,tamper,0.9\nmykadback,genuine,tamper,0.9\nmykadback,genuine,genuine,0.1\n",
+    ),
+  );
+  await put(dir + "/val_eval_results/predictions/epoch_3.csv", predictions);
+  const run = (await reader.list()).items[0];
+  const files = (await reader.detail(run.id)).artifacts;
+  for (const rule of rules) {
+    const file = files.find((f) =>
+      f.filename.endsWith("leaderboard_" + rule + ".csv"),
+    )!;
+    const result = await reader.leaderboard(
+      run.id,
+      file.id,
+      new URLSearchParams({ mykadfront: "0.6" }),
+    );
+    assert.deepEqual(
+      result.items.map((row) => row.checkpoint),
+      ["epoch_2", "epoch_1"],
+    );
+    assert.equal(result.items[0].rank, 1);
+    assert.equal(result.items[0].frr, 0.5);
+    assert.equal(result.items[1].far, 0.5);
+    assert.match(result.warnings.join(" "), /epoch_3/);
+    if (rule === "far_under_frr") {
+      const both = await reader.leaderboard(
+        run.id,
+        file.id,
+        new URLSearchParams({ mykadfront: "0.6", mykadback: "0" }),
+      );
+      assert.equal(both.items.length, 0);
+    }
+    const original = await reader.table(run.id, file.id, new URLSearchParams());
+    assert.deepEqual(
+      original.items.map((row) => row.checkpoint),
+      ["epoch_1"],
+    );
+  }
 });

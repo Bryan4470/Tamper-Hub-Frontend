@@ -1,3 +1,5 @@
+import { leaderboardRule } from "@/utils/leaderboardRule";
+import { EpochThresholdForm } from "@/features/results/components/EpochThresholdForm";
 import { csvDisplayName } from "@/utils/csvDisplayName";
 import { useState } from "react";
 import { downloadFile } from "@/api/artifacts";
@@ -34,11 +36,20 @@ export function SavedArtifactTable({
   artifact,
   revision,
   act,
+  thresholds,
+  onApplyThresholds,
   onOpenCheckpoint,
+  onSelectCheckpoint,
 }: Pick<HubProps, "revision" | "act" | "go"> & {
   runId: string;
   artifact: SavedArtifact;
-  onOpenCheckpoint: (checkpoint: string) => void;
+  thresholds: Record<string, string>;
+  onApplyThresholds: (thresholds: Record<string, string>) => void;
+  onSelectCheckpoint: (value: string) => void;
+  onOpenCheckpoint: (
+    checkpoint: string,
+    thresholds: Record<string, string>,
+  ) => void;
 }) {
   const catalog = useRemote<SavedCheckpointList>(
     artifact.kind === "predictions" ? endpoints.studio.checkpoints : null,
@@ -52,12 +63,49 @@ export function SavedArtifactTable({
   const [outcome, setOutcome] = useState("");
   const [card, setCard] = useState("");
   const [selected, setSelected] = useState<ResultRow | null>(null);
-  const table = useRemote<SavedTable>(
-    endpoints.studio.table(runId, artifact.id, offset, query, outcome, card),
+  const rule = leaderboardRule(artifact.filename);
+  const tuning = !!rule && Object.keys(thresholds).length > 0;
+  const adjusted = useRemote<{ items: ResultRow[]; warnings: string[] }>(
+    tuning
+      ? endpoints.studio.leaderboard(runId, artifact.id, thresholds)
+      : null,
+    { items: [], warnings: [] },
+    revision,
+    0,
+  );
+  const savedTable = useRemote<SavedTable>(
+    tuning
+      ? null
+      : endpoints.studio.table(
+          runId,
+          artifact.id,
+          offset,
+          query,
+          outcome,
+          card,
+        ),
     emptyTable,
     revision,
     60000,
   );
+  const filtered = adjusted.data.items.filter((row) =>
+    Object.values(row).some((value) =>
+      String(value ?? "")
+        .toLowerCase()
+        .includes(query.toLowerCase()),
+    ),
+  );
+  const table = tuning
+    ? {
+        ...adjusted,
+        data: {
+          items: filtered.slice(offset, offset + 50),
+          columns: Object.keys(adjusted.data.items[0] ?? {}),
+          total: filtered.length,
+          unfiltered: adjusted.data.items.length,
+        },
+      }
+    : savedTable;
   const reset = () => {
     setOffset(0);
     setSelected(null);
@@ -121,6 +169,27 @@ export function SavedArtifactTable({
           </button>
         )}
       </div>
+      {rule && (
+        <EpochThresholdForm
+          thresholds={thresholds}
+          onApply={(values) => {
+            reset();
+            onApplyThresholds(values);
+          }}
+        />
+      )}
+      {tuning && (
+        <p className="muted">
+          Leaderboard cutoffs · MyKad front {thresholds.mykadfront ?? "(saved)"}{" "}
+          · MyKad back {thresholds.mykadback ?? "(saved)"}
+        </p>
+      )}
+      {tuning &&
+        adjusted.data.warnings.map((warning) => (
+          <Notice error key={warning}>
+            {warning}
+          </Notice>
+        ))}
       {artifact.derived && (
         <Notice>
           {artifact.split === "validation"
@@ -186,7 +255,11 @@ export function SavedArtifactTable({
       </form>
       <Notice error>{table.error}</Notice>
       {table.loading ? (
-        <p role="status">Reading saved rows…</p>
+        <p role="status">
+          {tuning
+            ? "Ranking checkpoints with the applied thresholds…"
+            : "Reading saved rows…"}
+        </p>
       ) : (
         <>
           {metrics &&
@@ -269,7 +342,12 @@ export function SavedArtifactTable({
                           type="button"
                           className="text-button"
                           title={`Open ${checkpoint} in Epoch details`}
-                          onClick={() => onOpenCheckpoint(checkpoint)}
+                          onClick={() =>
+                            onOpenCheckpoint(
+                              checkpoint,
+                              tuning ? thresholds : {},
+                            )
+                          }
                         >
                           {String(row[key])}
                         </button>
@@ -300,7 +378,10 @@ export function SavedArtifactTable({
                     return artifact.kind === "metrics" && key === columns[0] ? (
                       <button
                         className="text-button"
-                        onClick={() => setSelected(row)}
+                        onClick={() => {
+                          setSelected(row);
+                          if (checkpoint) onSelectCheckpoint(checkpoint);
+                        }}
                       >
                         {cell}
                       </button>
@@ -313,8 +394,16 @@ export function SavedArtifactTable({
             />
           ) : (
             !table.error && (
-              <Empty title="No saved rows match">
-                Try another artifact or clear the filters.
+              <Empty
+                title={
+                  tuning && !query
+                    ? "No checkpoints qualify at these thresholds"
+                    : "No saved rows match"
+                }
+              >
+                {tuning && !query
+                  ? "Adjust the cutoffs or restore the saved thresholds."
+                  : "Try another artifact or clear the filters."}
               </Empty>
             )
           )}

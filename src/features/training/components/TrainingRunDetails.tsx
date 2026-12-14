@@ -1,3 +1,4 @@
+import { checkpointModelName } from "@/utils/modelName";
 import { submit } from "@/api/client";
 import { endpoints } from "@/api/endpoints";
 import type { Row } from "@/api/types";
@@ -100,7 +101,10 @@ export function TrainingRunDetails(
                         submit(
                           endpoints.models.create,
                           {
-                            name: `${details.data.name} · ${r.name}`,
+                            name: checkpointModelName(
+                              details.data.name,
+                              r.name,
+                            ),
                             checkpoint_path: r.checkpoint_path,
                             config_path: r.config_path,
                           },

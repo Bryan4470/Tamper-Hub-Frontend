@@ -17,7 +17,7 @@ export function TrainingScoreExplorer({
   models,
 }: Pick<HubProps, "revision" | "models">) {
   const runs = useRemote<SavedRunList>(
-    endpoints.studio.list,
+    endpoints.studio.trainingRuns,
     { items: [], roots: [], warnings: [] },
     revision,
     60000,

@@ -786,10 +786,81 @@ test("connection settings authenticate JSON, sample images, and report downloads
   expect(authenticated).toContain("report");
 });
 
+async function mockInferencePaths(page: Page) {
+  let items: { id: string; path: string; input_type: string; label: string }[] =
+    [];
+  let counter = 0;
+  await page.route("**/api/v1/inference-paths**", (route) => {
+    const method = route.request().method();
+    if (method === "POST") {
+      const entry = {
+        ...route.request().postDataJSON(),
+        id: "saved_" + ++counter,
+      };
+      items.push(entry);
+      return route.fulfill({ status: 201, json: entry });
+    }
+    if (method === "DELETE") {
+      const id = new URL(route.request().url()).pathname.split("/").pop();
+      items = items.filter((item) => item.id !== id);
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: collection(items) });
+  });
+}
+
+test("direct inference reuses saved server paths and input types after reload", async ({
+  page,
+}) => {
+  await mockFullReport(page);
+  await mockInferencePaths(page);
+  page.on("dialog", (dialog) => dialog.accept());
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") writes.push(request.url());
+  });
+  await openPage(page, "Inference");
+  const form = page.getByRole("form", { name: "Direct inference" });
+  await form.getByLabel("Input type").selectOption("csv_dir");
+  await form.getByLabel("Input path on server").fill("/datasets/csv");
+  await form.getByRole("button", { name: "Save path on server" }).click();
+  await form.getByLabel("Input type").selectOption("directory");
+  await form
+    .getByLabel("Card type for inference")
+    .selectOption("mykadback_2026");
+  await form.getByRole("button", { name: "Save path on server" }).click();
+  await openPage(page, "Inference");
+  await form
+    .getByLabel("Saved input paths")
+    .selectOption({ label: "CSV folder · /datasets/csv" });
+  await expect(form.getByLabel("Input path on server")).toHaveValue(
+    "/datasets/csv",
+  );
+  await expect(form.getByLabel("Input type")).toHaveValue("csv_dir");
+  await form.getByRole("button", { name: "Delete saved path" }).click();
+  await expect(form.getByLabel("Input path on server")).toHaveValue(
+    "/datasets/csv",
+  );
+  await openPage(page, "Inference");
+  const paths = form.getByLabel("Saved input paths");
+  await expect(
+    paths.getByRole("option", { name: "CSV folder · /datasets/csv" }),
+  ).toHaveCount(0);
+  await paths.selectOption({ label: "Image folder · /datasets/csv" });
+  await expect(form.getByLabel("Card type for inference")).toHaveValue(
+    "mykadback_2026",
+  );
+  await form.getByRole("button", { name: "Delete saved path" }).click();
+  await expect(paths).toHaveCount(0);
+  expect(writes).toHaveLength(2);
+  expect(writes.every((url) => url.endsWith("/inference-paths"))).toBe(true);
+});
+
 for (const mode of ["image", "directory", "csv", "csv_dir", "batch_config"]) {
   test(`direct inference runs ${mode} without registration`, async ({
     page,
   }) => {
+    await mockFullReport(page);
     let submitted: Record<string, unknown> | undefined;
     const writes: string[] = [];
     page.on("request", (request) => {
@@ -1097,7 +1168,7 @@ test("generated model names follow checkpoint changes while custom names remain 
     {
       id: "epoch36",
       run_id: "august",
-      run_name: "August run",
+      run_name: "A".repeat(150),
       run_kind: "training",
       name: "epoch_36.pth",
       checkpoint_path: "/august/epoch_36.pth",
@@ -1134,7 +1205,7 @@ test("generated model names follow checkpoint changes while custom names remain 
     .getByRole("combobox", { name: "Checkpoint", exact: true })
     .selectOption("/august/epoch_36.pth");
   await expect(form.getByLabel("Model name", { exact: true })).toHaveValue(
-    "August run · epoch_36.pth",
+    "A".repeat(104) + "… · epoch_36.pth",
   );
   await form.getByLabel("Saved training run").selectOption("september");
   await form
@@ -1318,6 +1389,35 @@ test("full-result run opens evaluation, error images, CSV summaries, and downloa
     page.getByText("Summary: 2 genuine, 69 tampered (71 total)"),
   ).toBeVisible();
   const report = page.getByRole("region", { name: "Full inference report" });
+  await page.route("**/api/v1/inference-report?**threshold=0", (route) =>
+    route.fulfill({
+      json: {
+        ...fullReport,
+        summary: { ...fullReport.summary, genuine: 0, tampered: 71 },
+        metrics: { ...fullReport.metrics, accuracy: 1, tp: 71, fn: 0 },
+        error_counts: { fp: 0, fn: 0, failed: 0 },
+      },
+    }),
+  );
+  await report.getByLabel("Tamper probability threshold").fill("0");
+  const previewRows = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname.endsWith("/inference-report/rows") &&
+      url.searchParams.get("threshold") === "0"
+    );
+  });
+  await report.getByRole("button", { name: "Apply threshold" }).click();
+  await previewRows;
+  await expect(report).toContainText("Summary: 0 genuine, 71 tampered");
+  await expect(
+    report.getByRole("tab", { name: "Error cases (0)" }),
+  ).toBeVisible();
+  await report
+    .getByRole("button", { name: "Restore saved thresholds" })
+    .click();
+  await expect(report).toContainText("Summary: 2 genuine, 69 tampered");
+
   await report.getByRole("tab", { name: "Evaluation", exact: true }).click();
   await expect(
     report.getByRole("heading", { name: "Confusion matrix" }),
@@ -1331,6 +1431,9 @@ test("full-result run opens evaluation, error images, CSV summaries, and downloa
     report.getByRole("region", { name: "Image details" }),
   ).toContainText("Applied threshold: 25.00%");
   await report.getByRole("tab", { name: "Per-CSV results" }).click();
+  await expect(
+    report.getByRole("button", { name: "Run Grad-CAM for test.csv" }),
+  ).toBeVisible();
   await expect(report.getByRole("columnheader")).toHaveText([
     "Input CSV",
     "Evaluated",
@@ -1345,6 +1448,7 @@ test("full-result run opens evaluation, error images, CSV summaries, and downloa
     "AUC",
     "FAR",
     "FRR",
+    "Grad-CAM",
   ]);
   await expect(
     report.getByRole("button", { name: "View FP images for test.csv" }),
@@ -1410,6 +1514,38 @@ test("full-result run opens evaluation, error images, CSV summaries, and downloa
   expect((await archive).suggestedFilename()).toBe(
     "review_20260928_120000.zip",
   );
+  await page.route("**/api/v1/inference-report/gradcam-batch?**", (route) => {
+    expect(route.request().method()).toBe("POST");
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get("source_csv")).toBe("test.csv");
+    expect(params.get("outcome")).toBe("tp");
+    expect(params.get("q")).toBe("missed");
+    return route.fulfill({
+      json: {
+        input_path: "/inputs/selection.csv",
+        total: 71,
+        card_type: "mykadfront",
+        threshold: 0.25,
+        source_csv: "test.csv",
+        outcome: "tp",
+      },
+    });
+  });
+  await report.getByRole("tab", { name: "Per-CSV results" }).click();
+  await report
+    .getByRole("button", { name: "View TP images for test.csv" })
+    .click();
+  const gallery = page.getByRole("dialog");
+  await gallery.getByLabel("Search image filenames").fill("missed");
+  await gallery
+    .getByRole("button", { name: "Run Grad-CAM for all 71 matching images" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Generate 71 visualizations" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Server input path")).toHaveValue(
+    "/inputs/selection.csv",
+  );
 });
 
 test("saved results excludes CLI inference without submitting jobs", async ({
@@ -1429,7 +1565,7 @@ test("saved results excludes CLI inference without submitting jobs", async ({
     modified: "2026-09-28",
     error: "",
   };
-  await page.route("**/studio-api/v1/runs", (route) =>
+  await page.route("**/studio-api/v1/runs?kind=training", (route) =>
     route.fulfill({ json: { items: [run], roots: [], warnings: [] } }),
   );
   await page.route("**/studio-api/v1/runs/legacy_output", (route) =>
@@ -1449,7 +1585,7 @@ test("saved results excludes CLI inference without submitting jobs", async ({
 
 test("saved results excludes custom inference reports", async ({ page }) => {
   await mockFullReport(page);
-  await page.route("**/studio-api/v1/runs", (route) =>
+  await page.route("**/studio-api/v1/runs?kind=training", (route) =>
     route.fulfill({ json: { items: [], roots: [], warnings: [] } }),
   );
   await page.route("**/api/v1/inference-report/saved", (route) =>
@@ -1542,7 +1678,7 @@ test("saved training runs show dataset distribution and switch runs without stal
     modified: "2026-10-08",
     error: "",
   }));
-  await page.route("**/studio-api/v1/runs", (route) =>
+  await page.route("**/studio-api/v1/runs?kind=training", (route) =>
     route.fulfill({ json: { items: runs, roots: [], warnings: [] } }),
   );
   await page.route("**/studio-api/v1/runs/*", (route) =>
@@ -1711,7 +1847,7 @@ test("saved results epoch tab switches checkpoints and splits without changing t
     modified: "2026-10-08",
     error: "",
   };
-  await page.route("**/studio-api/v1/runs", (route) =>
+  await page.route("**/studio-api/v1/runs?kind=training", (route) =>
     route.fulfill({ json: { items: [run], roots: [], warnings: [] } }),
   );
   await page.route("**/studio-api/v1/runs/epoch_run", (route) =>
@@ -1728,19 +1864,22 @@ test("saved results epoch tab switches checkpoints and splits without changing t
     filename: `${split}/predictions/epoch_1.csv.gz`,
   });
   await page.route("**/studio-api/v1/runs/epoch_run/performance?*", (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const tuned =
+      query.get("mykadfront") === "0.75" && query.get("mykadback") === "0.3";
     const isTest =
       new URL(route.request().url()).searchParams.get("artifact") ===
       "test-predictions";
     return route.fulfill({
       json: {
-        overall: {},
+        overall: tuned ? { far: 0.12, fn: 12 } : {},
         warnings: [],
         datasets: [
           {
             csv: isTest ? "test-source.csv" : "validation-source.csv",
-            fn: 4,
+            fn: tuned ? 12 : 4,
             num_samples: 100,
-            far: isTest ? 0.04 : 0.01,
+            far: tuned ? 0.12 : isTest ? 0.04 : 0.01,
           },
         ],
         cards: [
@@ -1748,7 +1887,7 @@ test("saved results epoch tab switches checkpoints and splits without changing t
             card_type: isTest ? "mykadback" : "mykadfront",
             num_samples: 100,
             frr: 0.02,
-            far: isTest ? 0.04 : 0.01,
+            far: tuned ? 0.12 : isTest ? 0.04 : 0.01,
             tp: 49,
             tn: 49,
             fp: 1,
@@ -1925,9 +2064,9 @@ test("saved results epoch tab switches checkpoints and splits without changing t
       exact: true,
     }),
   ).toHaveCount(0);
-  await page
-    .getByLabel("Per-CSV metrics displayed")
-    .selectOption("Confusion matrix");
+  await expect(page.getByLabel("Per-CSV metrics displayed")).toHaveValue(
+    "Confusion matrix",
+  );
   const clicked = page.waitForRequest(
     (request) =>
       request.url().includes("/table?") &&
@@ -1940,6 +2079,28 @@ test("saved results epoch tab switches checkpoints and splits without changing t
     "validation-source.csv",
   );
   await expect(page.getByLabel("Image outcome")).toHaveValue("fn");
+  await page.getByLabel("mykadfront threshold").fill("0.75");
+  await page.getByLabel("mykadback threshold").fill("0.3");
+  await page.getByRole("button", { name: "Apply thresholds" }).click();
+  await expect(page.locator(".epoch-metric-grid")).toContainText("12.00%");
+  await expect(cardTable).toContainText("12.00%");
+  const tunedFn = csvSection.getByRole("button", {
+    name: "View FN images for validation-source.csv",
+  });
+  await expect(tunedFn).toHaveText("12");
+  const tunedImages = page.waitForRequest((req) => {
+    const url = new URL(req.url());
+    return (
+      url.pathname.endsWith("/table") &&
+      url.searchParams.get("confusion") === "fn" &&
+      url.searchParams.get("mykadfront") === "0.75" &&
+      url.searchParams.get("mykadback") === "0.3"
+    );
+  });
+  await tunedFn.click();
+  await tunedImages;
+  await page.getByRole("button", { name: "Restore saved thresholds" }).click();
+  await expect(page.locator(".epoch-metric-grid")).toContainText("1.00%");
   await page.getByLabel("Epoch checkpoint").selectOption("epoch_2");
   await expect(
     page.getByRole("region", { name: "CSV image viewer" }),
@@ -2004,7 +2165,28 @@ test("saved result checkpoint selects metrics and epoch opens matching details",
     { checkpoint: "best_f1", epoch: 46, far: 0.0046 },
     { checkpoint: "epoch_29", epoch: 29, far: 0.0088 },
   ];
-  await page.route("**/studio-api/v1/runs", (route) =>
+  artifacts.push({
+    id: "test-board",
+    split: "test",
+    kind: "metrics",
+    label: "Leaderboard by FAR",
+    filename: "eval_results/leaderboard_by_far.csv",
+    derived: false,
+  });
+  const requests: URLSearchParams[] = [];
+  await page.route(
+    "**/studio-api/v1/runs/linked_run/leaderboard?*",
+    (route) => {
+      requests.push(new URL(route.request().url()).searchParams);
+      return route.fulfill({
+        json: {
+          items: [{ checkpoint: "epoch_29", epoch: 29, far: 0, rank: 1 }],
+          warnings: [],
+        },
+      });
+    },
+  );
+  await page.route("**/studio-api/v1/runs?kind=training", (route) =>
     route.fulfill({ json: { items: [run], roots: [], warnings: [] } }),
   );
   await page.route("**/studio-api/v1/runs/linked_run", (route) =>
@@ -2068,6 +2250,24 @@ test("saved result checkpoint selects metrics and epoch opens matching details",
   await expect(
     page.getByRole("combobox", { name: "Evaluation split", exact: true }),
   ).toHaveValue("test");
+  await page.getByRole("tab", { name: "Results", exact: true }).click();
+  await page.getByLabel("Saved artifact").selectOption("test-board");
+  await page.getByLabel("mykadback threshold").fill("0");
+  expect(requests).toHaveLength(0);
+  await page.getByRole("button", { name: "Apply thresholds" }).click();
+  await expect(
+    page.getByText("Metrics for epoch_29.", { exact: false }),
+  ).toBeVisible();
+  expect(requests[0].get("artifact")).toBe("test-board");
+  expect(requests[0].get("mykadback")).toBe("0");
+  expect(requests[0].has("mykadfront")).toBe(false);
+  await expect(
+    page.getByRole("button", { name: "best_f1", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Restore saved thresholds" }).click();
+  await expect(
+    page.getByRole("button", { name: "best_f1", exact: true }),
+  ).toBeVisible();
 });
 
 test("job name can be renamed by double-click and persists after refresh", async ({
@@ -2198,7 +2398,7 @@ for (const kind of ["training"] as const) {
       artifact_dir: run.directory,
     };
     let deleted = false;
-    await page.route("**/studio-api/v1/runs", (route) =>
+    await page.route("**/studio-api/v1/runs?kind=training", (route) =>
       route.fulfill({
         json: { items: deleted ? [] : [run], roots: [], warnings: [] },
       }),
@@ -2487,7 +2687,7 @@ test("test comparison setup excludes validation checkpoint predictions", async (
   ).toBeDisabled();
 });
 
-test("registered model opens its saved checkpoint epoch without submitting jobs", async ({
+test("saved epoch details register only the selected available checkpoint", async ({
   page,
 }) => {
   const writes: string[] = [];
@@ -2503,11 +2703,24 @@ test("registered model opens its saved checkpoint epoch without submitting jobs"
     modified: "2026-10-30",
     error: "",
   };
+  const newModel = {
+    name: "Registry training · best_f1.pth",
+    checkpoint_path: "/saved/registry/best_f1.pth",
+    config_path: "/saved/registry/config.yaml",
+  };
+  const registry = [
+    { ...model, checkpoint_path: "/saved/registry/epoch_61.pth" },
+  ];
+  await page.route("**/api/v1/models", (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual(newModel);
+    const added = { id: "new_model", ...newModel };
+    registry.push(added);
+    return route.fulfill({ status: 201, json: added });
+  });
   await page.route("**/api/v1/models?*", (route) =>
     route.fulfill({
-      json: collection([
-        { ...model, checkpoint_path: "/saved/registry/epoch_61.pth" },
-      ]),
+      json: collection(registry),
     }),
   );
   await page.route("**/studio-api/v1/checkpoints", (route) =>
@@ -2515,7 +2728,23 @@ test("registered model opens its saved checkpoint epoch without submitting jobs"
       json: {
         items: [
           {
+            ...newModel,
+            id: "other",
+            run_id: "other_run",
+            run_name: "Other run",
+            name: "best_f1.pth",
+            checkpoint_path: "/other/best_f1.pth",
+          },
+          {
+            ...newModel,
+            id: "best",
+            run_id: run.id,
+            run_name: run.name,
+            name: "best_f1.pth",
+          },
+          {
             id: "checkpoint_61",
+            run_name: run.name,
             run_id: run.id,
             name: "epoch_61.pth",
             checkpoint_path: "/saved/registry/epoch_61.pth",
@@ -2524,7 +2753,7 @@ test("registered model opens its saved checkpoint epoch without submitting jobs"
       },
     }),
   );
-  await page.route("**/studio-api/v1/runs", (route) =>
+  await page.route("**/studio-api/v1/runs?kind=training", (route) =>
     route.fulfill({ json: { items: [run], roots: [], warnings: [] } }),
   );
   await page.route("**/studio-api/v1/runs/registry_run", (route) =>
@@ -2535,8 +2764,8 @@ test("registered model opens its saved checkpoint epoch without submitting jobs"
   await page.route("**/studio-api/v1/runs/registry_run/epochs", (route) =>
     route.fulfill({
       json: {
-        items: [1, 61].map((epoch) => ({
-          checkpoint: `epoch_${epoch}`,
+        items: [1, 40, 61].map((epoch) => ({
+          checkpoint: epoch === 40 ? "best_f1" : `epoch_${epoch}`,
           epoch,
           split: "validation",
           metrics: {},
@@ -2554,7 +2783,21 @@ test("registered model opens its saved checkpoint epoch without submitting jobs"
     page.getByRole("tab", { name: "Epoch details" }),
   ).toHaveAttribute("aria-selected", "true");
   await expect(page.getByLabel("Epoch checkpoint")).toHaveValue("epoch_61");
+  await expect(
+    page.getByRole("button", { name: "Already in Models" }),
+  ).toBeDisabled();
+  await page.getByLabel("Epoch checkpoint").selectOption("epoch_1");
+  const add = page.getByRole("button", { name: "Add to Models" });
+  await expect(add).toBeDisabled();
+  await page.getByLabel("Epoch checkpoint").selectOption("best_f1");
   expect(writes).toEqual([]);
+  await add.click();
+  await expect(
+    page.getByRole("button", { name: newModel.name, exact: true }),
+  ).toBeVisible();
+  expect(writes.map((url) => new URL(url).pathname)).toEqual([
+    "/api/v1/models",
+  ]);
 });
 
 test("registered model reports when its saved checkpoint is unavailable", async ({
@@ -2583,7 +2826,7 @@ test("saved training without a job deletes its folder after confirmation", async
     error: "",
   };
   let deleted = false;
-  await page.route("**/studio-api/v1/runs", (route) =>
+  await page.route("**/studio-api/v1/runs?kind=training", (route) =>
     route.fulfill({
       json: { items: deleted ? [] : [run], roots: [], warnings: [] },
     }),
@@ -2822,4 +3065,409 @@ test("prediction picker uses run names and filters by model checkpoint", async (
     picker.getByRole("checkbox", { name: /Internal test run/ }),
   ).toHaveCount(0);
   await expect(picker).toContainText("0 selected");
+});
+
+test("capture metadata expands independently and breakdown drills into filtered images", async ({
+  page,
+}) => {
+  await mockFullReport(page);
+  await page.route("**/api/v1/inference-runs?**", (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          id: "inference_capture",
+          name: "Capture review",
+          status: "succeeded",
+        },
+      ]),
+    }),
+  );
+  await page.route("**/api/v1/inference-runs/inference_capture", (route) =>
+    route.fulfill({
+      json: {
+        name: "Capture review",
+        status: "succeeded",
+        output_dir: fullReport.directory,
+      },
+    }),
+  );
+  const requests: URL[] = [];
+  await page.route("**/api/v1/inference-report/rows?**", (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url);
+    return route.fulfill({
+      json: {
+        total: 30,
+        items: [
+          {
+            row_index: Number(url.searchParams.get("offset")),
+            image_path: "/data/mykadfront/crop/capture.jpg",
+            prediction: "genuine",
+            ground_truth: "tamper",
+            outcome: "fn",
+            prob_tampered: 0.1,
+            threshold: 0.25,
+            capture_metadata: {
+              device: "iphone-16e",
+              lighting: "office_dark",
+              platform: "Web SDK",
+              sources: { device: "Annotation CSV" },
+            },
+          },
+        ],
+      },
+    });
+  });
+  const group = {
+    value: "office_dark",
+    total: 40,
+    evaluated: 35,
+    fp: 2,
+    fn: 28,
+    errors: 30,
+    failed: 2,
+    unlabeled: 3,
+    error_rate: 30 / 35,
+  };
+  await page.route("**/api/v1/inference-report/metadata?**", (route) =>
+    route.fulfill({
+      json: {
+        total: 40,
+        groups: {
+          lighting: [group],
+          device: [{ ...group, value: "iphone-16e" }],
+          platform: [{ ...group, value: "Web SDK" }],
+        },
+      },
+    }),
+  );
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET") writes.push(request.url());
+  });
+  await openPage(page, "Inference");
+  await page.getByRole("button", { name: /^Capture review/ }).click();
+  const report = page.getByRole("region", { name: "Full inference report" });
+  await report.getByRole("tab", { name: /Error cases/ }).click();
+  await report.getByText("Capture details", { exact: true }).click();
+  await expect(report.locator(".capture-details")).toContainText("iphone-16e");
+  await expect(report.locator(".capture-details")).toContainText("Web SDK");
+  await expect(
+    report.getByRole("region", { name: "Image details" }),
+  ).toHaveCount(0);
+  await report
+    .getByRole("button", { name: /Missed tampering.*capture.jpg/ })
+    .click();
+  await expect(
+    report.getByRole("region", { name: "Image details" }),
+  ).toBeVisible();
+  await report.getByRole("tab", { name: "Metadata breakdown" }).click();
+  await expect(report.getByText("85.71%", { exact: true })).toBeVisible();
+  await expect(
+    report.getByText(/40 images across the entire run/),
+  ).toBeVisible();
+  await report
+    .getByRole("button", {
+      name: "Total errors for office_dark: 30",
+      exact: true,
+    })
+    .click();
+  const modal = page.getByRole("dialog");
+  await expect(
+    modal.getByRole("button", { name: /Missed tampering.*capture.jpg/ }),
+  ).toBeVisible();
+  await modal.getByRole("button", { name: "Next images" }).click();
+  await expect
+    .poll(() =>
+      requests.some(
+        (url) =>
+          url.searchParams.get("metadata_field") === "lighting" &&
+          url.searchParams.get("metadata_value") === "office_dark" &&
+          url.searchParams.get("outcome") === "errors" &&
+          url.searchParams.get("offset") === "24",
+      ),
+    )
+    .toBe(true);
+  await page.keyboard.press("Escape");
+  await report.getByLabel("Group results by").selectOption("platform");
+  await expect(
+    report.getByRole("rowheader", { name: "Web SDK" }),
+  ).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test("completed inference job redisplays artifact predictions at the selected threshold", async ({
+  page,
+}) => {
+  const job = {
+    id: "job_complete",
+    name: "Completed batch",
+    kind: "inference",
+    resource_id: "inference_complete",
+    status: "succeeded",
+    progress: 1,
+  };
+  await mockFullReport(page);
+  await page.route("**/api/v1/jobs?**", (route) =>
+    route.fulfill({ json: collection([job]) }),
+  );
+  await page.route("**/api/v1/jobs/job_complete", (route) =>
+    route.fulfill({ json: job }),
+  );
+  await page.route("**/api/v1/inference-runs/inference_complete", (route) =>
+    route.fulfill({
+      json: {
+        name: job.name,
+        status: "succeeded",
+        prediction_artifact_ids: ["artifact_one", "artifact_two"],
+      },
+    }),
+  );
+  let fraudType: string | null = null;
+  await page.route(
+    "**/api/v1/inference-runs/inference_complete/fraud-type",
+    (route) => {
+      expect(route.request().method()).toBe("PATCH");
+      fraudType = route.request().postDataJSON().fraud_type;
+      return route.fulfill({ json: { fraud_type: fraudType } });
+    },
+  );
+  let saved: number | null = null;
+  await page.route("**/api/v1/inference-report/threshold?**", (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(route.request().method()).toBe("PATCH");
+    expect(query.get("run_id")).toBe(job.resource_id);
+    expect(query.get("artifact_id")).toBe("artifact_two");
+    saved = route.request().postDataJSON().threshold;
+    return route.fulfill({ json: { saved_threshold: saved } });
+  });
+  await page.route("**/api/v1/inference-report?**", (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const savedThreshold =
+      query.get("artifact_id") === "artifact_two" ? saved : null;
+    const threshold = query.get("threshold") ?? savedThreshold;
+    return route.fulfill({
+      json: {
+        ...fullReport,
+        provenance: { "thresholds by card_type": "mykadfront 0.25" },
+        saved_threshold: savedThreshold,
+        fraud_type: fraudType,
+        summary:
+          String(threshold) === "0"
+            ? { ...fullReport.summary, genuine: 0, tampered: 71 }
+            : fullReport.summary,
+      },
+    });
+  });
+  await openPage(page, "Job monitor");
+  await page.getByRole("button", { name: job.name }).click();
+  const results = page.getByRole("region", {
+    name: "Inference results",
+    exact: true,
+  });
+  await results.getByLabel("Prediction results").selectOption("artifact_two");
+  await results.getByLabel("Tamper probability threshold").fill("0");
+  await results.getByRole("button", { name: "Apply threshold" }).click();
+  await expect(results).toContainText("Applied thresholds: 0 (all card types)");
+  await expect(results).toContainText("Summary: 0 genuine, 71 tampered");
+  await results
+    .getByRole("button", { name: "Restore saved thresholds" })
+    .click();
+  await expect(results).toContainText("Summary: 2 genuine, 69 tampered");
+  await results.getByLabel("Tamper probability threshold").fill("0");
+  await results.getByRole("button", { name: "Save threshold" }).click();
+  await expect(results).toContainText("Saved threshold 0 for all card types");
+  await results
+    .getByLabel("Fraud type for unlabeled predictions")
+    .selectOption("tamper");
+  await results.getByRole("button", { name: "Save fraud type" }).click();
+  await expect(results).toContainText("Fraud type: tamper");
+  await expect(results).toContainText("Applied thresholds: 0 (all card types)");
+  await openPage(page, "Job monitor");
+  await page.getByRole("button", { name: job.name }).click();
+  await expect(results).toContainText("Fraud type: tamper");
+  await expect(results).toContainText("Summary: 2 genuine, 69 tampered");
+  await results.getByLabel("Prediction results").selectOption("artifact_two");
+  await expect(results).toContainText("Applied thresholds: 0 (all card types)");
+  await expect(results).toContainText("Summary: 0 genuine, 71 tampered");
+  await expect(results.getByLabel("Tamper probability threshold")).toHaveValue(
+    "0",
+  );
+  await results
+    .getByRole("button", { name: "Restore inference thresholds" })
+    .click();
+  await expect(results).toContainText("Summary: 2 genuine, 69 tampered");
+  await expect(results).toContainText("Applied thresholds: mykadfront 0.25");
+  expect(saved).toBeNull();
+});
+
+test("edits a selected saved run name and finds it after reload", async ({
+  page,
+}) => {
+  const run = {
+    id: "saved_rename",
+    name: "Original run",
+    kind: "training-legacy",
+    status: "completed",
+    directory: "/saved/original",
+    modified: "2026-10-08",
+    error: "",
+  };
+  const patches: unknown[] = [];
+  await page.route("**/studio-api/v1/runs?kind=training", (route) =>
+    route.fulfill({ json: { items: [run], roots: [], warnings: [] } }),
+  );
+  await page.route("**/studio-api/v1/runs/saved_rename", (route) => {
+    if (route.request().method() === "PATCH") {
+      const body = route.request().postDataJSON();
+      patches.push(body);
+      run.name = body.name;
+      return route.fulfill({ json: { id: run.id, name: run.name } });
+    }
+    return route.fulfill({
+      json: { run, artifacts: [], history: [], metrics: {}, warnings: [] },
+    });
+  });
+  await openPage(page, "Saved results");
+  await page.getByRole("button", { name: /Original run/ }).click();
+  await page.getByRole("button", { name: "Edit run name" }).click();
+  await page.getByRole("textbox", { name: "Run name", exact: true }).fill(" ");
+  await expect(
+    page.getByRole("button", { name: "Save", exact: true }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(patches).toEqual([]);
+  await page.getByRole("button", { name: "Edit run name" }).click();
+  await page
+    .getByRole("textbox", { name: "Run name", exact: true })
+    .fill("  Renamed baseline  ");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Renamed baseline" }),
+  ).toBeVisible();
+  expect(patches).toEqual([{ name: "Renamed baseline" }]);
+  await openPage(page, "Saved results");
+  await page.getByLabel("Search saved runs").fill("baseline");
+  await page.getByRole("button", { name: /Renamed baseline/ }).click();
+  await expect(page.getByText(run.directory, { exact: true })).toBeVisible();
+});
+
+test("Inference paths launches one inference per selected server path and retries only failures", async ({
+  page,
+}) => {
+  await mockInferencePaths(page);
+  await page.route("**/api/v1/system/gpus", (route) =>
+    route.fulfill({
+      json: {
+        gpus: [
+          {
+            uuid: "GPU-test",
+            index: 0,
+            name: "Test GPU",
+            memory_total_mb: 8192,
+            memory_used_mb: 0,
+          },
+        ],
+        workers: [],
+      },
+    }),
+  );
+  await page.route("**/studio-api/v1/checkpoints", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: "ck",
+            run_id: "run_a",
+            name: "epoch_50.pth",
+            checkpoint_path: "/model/epoch_50.pth",
+            config_path: "/model/config.yaml",
+          },
+        ],
+      },
+    }),
+  );
+  const requests: { path: string; key: string }[] = [];
+  await page.route("**/api/v1/inference-runs/direct", (route) => {
+    const body = route.request().postDataJSON();
+    if (body.checkpoint_path === "/custom/epoch.pth") {
+      expect(body.config_path).toBe("/custom/config.yaml");
+      expect(body.threshold).toBeNull();
+      return route.fulfill({
+        status: 202,
+        json: { resource_id: "inference_custom" },
+      });
+    }
+    expect(body.threshold).toBe(0.31);
+    expect(body.device).toBe("GPU-test");
+    expect(body.checkpoint_path).toBe("/model/epoch_50.pth");
+    expect(body.input_type).toBe(
+      body.input_path === "/data/back" ? "directory" : "csv",
+    );
+    expect(body.card_type).toBe(
+      body.input_path === "/data/back" ? "mykadback_2026" : "mykadback",
+    );
+    requests.push({
+      path: body.input_path,
+      key: route.request().headers()["idempotency-key"],
+    });
+    if (requests.length === 2)
+      return route.fulfill({ status: 503, json: { detail: "Unavailable" } });
+    return route.fulfill({
+      status: 202,
+      json: { resource_id: "inference_test" },
+    });
+  });
+  await openPage(page, "Inference");
+  await page.getByText("Inference paths", { exact: true }).click();
+  const panel = page.getByRole("region", { name: "Saved inference paths" });
+  await panel.getByLabel("Compute device").selectOption("GPU-test");
+  for (const path of ["/data/front.csv", "/data/back"]) {
+    await page.getByRole("button", { name: "Add path" }).click();
+    await panel.getByLabel("Input type").selectOption("csv");
+    if (path === "/data/back") {
+      await panel.getByLabel("Input type").selectOption("directory");
+      await page.getByLabel("Folder card type").selectOption("mykadback_2026");
+    }
+    await panel.getByLabel("Server path").fill(path);
+    await page.getByRole("button", { name: "Save path", exact: true }).click();
+    await page.getByRole("checkbox", { name: "Select " + path }).check();
+  }
+  await panel.getByLabel("Saved checkpoint").selectOption("saved:ck");
+  await page.getByLabel("Fallback card type").selectOption("mykadback");
+  await panel.getByLabel("Threshold override (optional)").fill("0.31");
+  expect(requests).toEqual([]);
+  await page.getByRole("button", { name: "Run inference on 2 paths" }).click();
+  await expect(page.getByText("Unavailable", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Run inference on 1 path" }).click();
+  await expect.poll(() => requests.length).toBe(3);
+  expect(requests.map((item) => item.path)).toEqual([
+    "/data/front.csv",
+    "/data/back",
+    "/data/back",
+  ]);
+  expect(requests[0].key).toBeTruthy();
+  expect(requests[1].key).toBe(requests[2].key);
+  await panel.getByLabel("Checkpoint source").selectOption("path");
+  await panel.getByLabel("Checkpoint file").fill("/custom/epoch.pth");
+  await panel
+    .getByLabel("Configuration file (optional)")
+    .fill("/custom/config.yaml");
+  await panel.getByRole("checkbox", { name: "Select /data/front.csv" }).check();
+  const customRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/inference-runs/direct"),
+  );
+  await panel.getByRole("button", { name: "Run inference on 1 path" }).click();
+  expect((await customRequest).postDataJSON()).toMatchObject({
+    checkpoint_path: "/custom/epoch.pth",
+    config_path: "/custom/config.yaml",
+    threshold: null,
+  });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Delete /data/front.csv" }).click();
+  await expect(
+    page.getByRole("checkbox", { name: "Select /data/front.csv" }),
+  ).toHaveCount(0);
 });

@@ -1,4 +1,7 @@
+import { ReportGradcamButton } from "@/features/inference/components/ReportGradcamButton";
+import { ReportMetadataBreakdown } from "@/features/inference/components/ReportMetadataBreakdown";
 import { useId, useState } from "react";
+import { api } from "@/api/client";
 import { downloadFile } from "@/api/artifacts";
 import { endpoints } from "@/api/endpoints";
 import type {
@@ -7,6 +10,7 @@ import type {
 } from "@/api/inferenceReportTypes";
 import type { HubProps } from "@/app/types";
 import { Table } from "@/components/data-display/Table";
+import { Field } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { Notice } from "@/components/ui/Notice";
 import { ReportEvaluation } from "@/features/inference/components/ReportEvaluation";
@@ -18,6 +22,7 @@ const tabs = [
   "Predictions",
   "Evaluation",
   "Error cases",
+  "Metadata breakdown",
   "Per-CSV results",
   "Files & run details",
 ] as const;
@@ -27,10 +32,16 @@ export function InferenceReport({
   act,
   revision,
 }: Pick<HubProps, "act" | "revision" | "go"> & { source: ReportSource }) {
+  const [threshold, setThreshold] = useState<number>();
+  const [draft, setDraft] = useState<string>();
+  const [fraudDraft, setFraudDraft] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [saveRevision, setSaveRevision] = useState(0);
   const report = useRemote<InferenceReportData | null>(
-    endpoints.inferenceReport.detail(source),
+    endpoints.inferenceReport.detail({ ...source, threshold }),
     null,
-    revision,
+    revision + saveRevision,
     30000,
   );
   const [tab, setTab] = useState<(typeof tabs)[number]>("Predictions");
@@ -40,10 +51,111 @@ export function InferenceReport({
   } | null>(null);
   const tabId = useId();
   const data = report.data;
+  const saved = data?.saved_threshold ?? undefined;
+  const input = draft ?? (saved === undefined ? "" : String(saved));
+  const previewSource = { ...source, threshold: threshold ?? saved };
+  const save = async (value: number | null) => {
+    setSaving(true);
+    setSaveError("");
+    try {
+      await api(endpoints.inferenceReport.threshold(source), {
+        method: "PATCH",
+        body: JSON.stringify({ threshold: value }),
+      });
+      setThreshold(undefined);
+      setDraft(undefined);
+      setSaveRevision((previous) => previous + 1);
+    } catch (error) {
+      setSaveError((error as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const saveFraudType = async () => {
+    if (!source.runId || fraudDraft === undefined) return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      await api(endpoints.inference.fraudType(source.runId), {
+        method: "PATCH",
+        body: JSON.stringify({ fraud_type: fraudDraft || null }),
+      });
+      setFraudDraft(undefined);
+      setSaveRevision((previous) => previous + 1);
+    } catch (error) {
+      setSaveError((error as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const controls = (
+    <form
+      className="form-actions report-threshold"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const submitter = (event.nativeEvent as SubmitEvent).submitter;
+        if (submitter?.getAttribute("value") === "save")
+          void save(Number(input));
+        else setThreshold(Number(input));
+      }}
+    >
+      <Field label="Tamper probability threshold">
+        <input
+          type="number"
+          min="0"
+          max="1"
+          step="any"
+          required
+          placeholder="0 to 1"
+          value={input}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      </Field>
+      <button
+        type="submit"
+        className="secondary"
+        disabled={
+          saving || input === "" || Number(input) === (threshold ?? saved)
+        }
+      >
+        Apply threshold
+      </button>
+      <button
+        type="submit"
+        value="save"
+        disabled={saving || input === "" || Number(input) === saved}
+      >
+        Save threshold
+      </button>
+      {saved !== undefined && (
+        <button
+          type="button"
+          className="secondary"
+          disabled={saving}
+          onClick={() => void save(null)}
+        >
+          Restore inference thresholds
+        </button>
+      )}
+      {threshold !== undefined && (
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            setThreshold(undefined);
+            setDraft(undefined);
+          }}
+        >
+          Restore saved thresholds
+        </button>
+      )}
+    </form>
+  );
   if (!data)
     return (
       <>
-        <Notice error>{report.error}</Notice>
+        {threshold !== undefined && controls}
+        <Notice error>{saveError || report.error}</Notice>
         {report.loading && <p role="status">Loading saved report…</p>}
       </>
     );
@@ -55,7 +167,7 @@ export function InferenceReport({
           onClose={() => setImages(null)}
         >
           <ReportPredictions
-            source={source}
+            source={previewSource}
             go={go}
             provenance={data.provenance}
             initialOutcome={images.outcome}
@@ -64,7 +176,42 @@ export function InferenceReport({
           />
         </Modal>
       )}
-      <Notice error>{report.error}</Notice>
+      <Notice error>{saveError || report.error}</Notice>
+      {controls}
+      {source.runId && (
+        <div className="form-actions">
+          <Field label="Fraud type for unlabeled predictions">
+            <select
+              value={fraudDraft ?? data.fraud_type ?? ""}
+              disabled={saving}
+              onChange={(event) => setFraudDraft(event.target.value)}
+            >
+              <option value="">Unspecified</option>
+              <option value="genuine">genuine</option>
+              <option value="tamper">tamper</option>
+            </select>
+          </Field>
+          <button
+            type="button"
+            className="secondary"
+            disabled={
+              saving ||
+              fraudDraft === undefined ||
+              fraudDraft === (data.fraud_type ?? "")
+            }
+            onClick={() => void saveFraudType()}
+          >
+            Save fraud type
+          </button>
+        </div>
+      )}
+      {previewSource.threshold !== undefined && (
+        <p role="status">
+          {threshold !== undefined ? "Preview at" : "Saved threshold"}{" "}
+          {previewSource.threshold} for all card types. Scores at or above this
+          threshold count as tampered. Downloads contain the original results.
+        </p>
+      )}
       <div className="notice" aria-label="Report summary">
         <strong>
           Summary: {data.summary.genuine} genuine, {data.summary.tampered}{" "}
@@ -89,10 +236,22 @@ export function InferenceReport({
           <strong>Configuration:</strong> {data.provenance.config}
         </p>
       )}
-      {data.provenance?.["thresholds by card_type"] && (
+      {(previewSource.threshold !== undefined ||
+        data.provenance?.["thresholds by card_type"]) && (
         <p className="result-path">
           <strong>Applied thresholds:</strong>{" "}
-          {data.provenance["thresholds by card_type"]}
+          {previewSource.threshold !== undefined
+            ? `${previewSource.threshold} (all card types)`
+            : data.provenance?.["thresholds by card_type"]}
+        </p>
+      )}
+      {(data.fraud_type ||
+        ["genuine", "tamper"].includes(
+          data.provenance?.default_label ?? "",
+        )) && (
+        <p className="result-path">
+          <strong>Fraud type:</strong>{" "}
+          {data.fraud_type || data.provenance?.default_label}
         </p>
       )}
       <p className="result-path">{data.directory}</p>
@@ -183,10 +342,18 @@ export function InferenceReport({
         {(tab === "Predictions" || tab === "Error cases") && (
           <ReportPredictions
             key={tab}
-            source={source}
+            source={previewSource}
             go={go}
             provenance={data.provenance}
             errors={tab === "Error cases"}
+          />
+        )}
+        {tab === "Metadata breakdown" && (
+          <ReportMetadataBreakdown
+            source={previewSource}
+            go={go}
+            provenance={data.provenance}
+            revision={revision}
           />
         )}
         {tab === "Evaluation" && (
@@ -235,6 +402,23 @@ export function InferenceReport({
                   label,
                   render: (row: Record<string, unknown>) => pct(row[key]),
                 })),
+                {
+                  key: "gradcam",
+                  label: "Grad-CAM",
+                  render: (row) => (
+                    <ReportGradcamButton
+                      path={endpoints.inferenceReport.gradcamBatch(
+                        previewSource,
+                        "",
+                        "",
+                        String(row.csv ?? ""),
+                      )}
+                      go={go}
+                      provenance={data.provenance}
+                      label={`Run Grad-CAM for ${row.csv}`}
+                    />
+                  ),
+                },
               ]}
             />
           ) : (

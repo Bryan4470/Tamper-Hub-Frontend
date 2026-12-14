@@ -1,3 +1,4 @@
+import { InferenceRunDetails } from "@/features/inference/components/InferenceRunDetails";
 import { api, submit } from "@/api/client";
 import { endpoints } from "@/api/endpoints";
 import type { Row } from "@/api/types";
@@ -11,7 +12,10 @@ import { pct } from "@/utils/format";
 import { terminal } from "@/utils/jobs";
 
 export function JobDetails(
-  props: Pick<HubProps, "revision" | "busy" | "act" | "go"> & {
+  props: Pick<
+    HubProps,
+    "revision" | "busy" | "act" | "go" | "models" | "datasets"
+  > & {
     selected: string;
     onDeleted: () => void;
   },
@@ -98,6 +102,19 @@ export function JobDetails(
         <span>{details.data.phase}</span>
         <span>{pct(details.data.progress)}</span>
       </div>
+      {details.data.kind === "inference" &&
+        details.data.status === "succeeded" &&
+        details.data.resource_id && (
+          <section aria-label="Inference results">
+            <h3>Inference results</h3>
+            <InferenceRunDetails
+              {...props}
+              selected={details.data.resource_id}
+              key={details.data.resource_id}
+              embedded
+            />
+          </section>
+        )}
       <dl className="review-list">
         {[
           ["Created", details.data.created_at],

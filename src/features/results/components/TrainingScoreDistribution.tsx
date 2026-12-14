@@ -40,6 +40,7 @@ export function TrainingScoreDistribution({
   const [checkpoint, setCheckpoint] = useState(
     initialCheckpoint.replace(/\.pth$/, ""),
   );
+  const [overrides, setOverrides] = useState(new Map<string, number>());
   const [split, setSplit] = useState("validation");
   const selected =
     fixedCheckpoint ||
@@ -87,6 +88,15 @@ export function TrainingScoreDistribution({
           key={`${runId}:${artifact.id}`}
           runId={runId}
           artifact={artifact}
+          overrides={overrides}
+          onThresholdChange={(card, value) => {
+            setOverrides((current) => {
+              const next = new Map(current);
+              if (value === null) next.delete(card);
+              else next.set(card, value);
+              return next;
+            });
+          }}
           revision={revision}
         />
       ) : (

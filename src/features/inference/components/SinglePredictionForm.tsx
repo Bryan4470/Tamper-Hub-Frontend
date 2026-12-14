@@ -1,8 +1,10 @@
+import { useInferencePaths } from "@/hooks/useInferencePaths";
+import { checkpointModelName } from "@/utils/modelName";
 import { requestId } from "@/utils/requestId";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { api, submit } from "@/api/client";
 import { endpoints } from "@/api/endpoints";
-import { emptyPage, type Page, type Row } from "@/api/types";
+import { type Row } from "@/api/types";
 import type { SavedCheckpointList } from "@/api/studioTypes";
 import type { HubProps } from "@/app/types";
 import { BusyButton } from "@/components/ui/BusyButton";
@@ -37,11 +39,9 @@ export function SinglePredictionForm(
     props.revision,
     60000,
   );
-  const savedPaths = useRemote<Page>(
-    endpoints.inferencePaths.list(1000),
-    emptyPage,
-    props.revision,
-    60000,
+  const savedPaths = useInferencePaths(props.revision);
+  const images = savedPaths.items.filter(
+    (item) => item.id && item.type === "image",
   );
   const choices = useMemo<CheckpointChoice[]>(
     () => [
@@ -117,7 +117,10 @@ export function SinglePredictionForm(
           const registered = await submit(
             endpoints.models.create,
             {
-              name: `${selectedCheckpoint.sourceName} · ${selectedCheckpoint.name}`,
+              name: checkpointModelName(
+                selectedCheckpoint.sourceName,
+                selectedCheckpoint.name,
+              ),
               checkpoint_path: selectedCheckpoint.checkpointPath,
               config_path: selectedCheckpoint.configPath,
             },
@@ -135,15 +138,12 @@ export function SinglePredictionForm(
                 {
                   path:
                     inputMethod === "saved"
-                      ? savedPaths.data.items.find(
-                          (item) => item.id === savedPathId,
-                        )?.path
+                      ? images.find((item) => item.id === savedPathId)?.path
                       : serverPath.trim(),
                   label:
                     inputMethod === "saved"
-                      ? savedPaths.data.items.find(
-                          (item) => item.id === savedPathId,
-                        )?.label || "Saved path"
+                      ? images.find((item) => item.id === savedPathId)?.label ||
+                        "Saved path"
                       : serverPath.trim().split("/").pop() || serverPath.trim(),
                 },
               ];
@@ -309,7 +309,7 @@ export function SinglePredictionForm(
                 onChange={(event) => setSavedPathId(event.target.value)}
               >
                 <option value="">Choose a saved path</option>
-                {savedPaths.data.items.map((item) => (
+                {images.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.label} · {item.path}
                   </option>

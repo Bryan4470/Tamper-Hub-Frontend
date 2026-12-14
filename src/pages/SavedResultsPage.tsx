@@ -1,3 +1,4 @@
+import { RenameSavedRunButton } from "@/features/results/components/RenameSavedRunButton";
 import { DeleteSavedRunButton } from "@/features/results/components/DeleteSavedRunButton";
 import { useState } from "react";
 import { endpoints } from "@/api/endpoints";
@@ -13,7 +14,10 @@ import { SavedRunResults } from "@/features/results/components/SavedRunResults";
 import { useRemote } from "@/hooks/useRemote";
 
 export function SavedResultsPage(
-  props: Pick<HubProps, "revision" | "act" | "go" | "busy" | "target">,
+  props: Pick<
+    HubProps,
+    "revision" | "act" | "go" | "busy" | "models" | "target"
+  >,
 ) {
   const destination = new URLSearchParams(props.target);
   const initialRun = destination.get("run") || "";
@@ -22,26 +26,35 @@ export function SavedResultsPage(
   const [kind, setKind] = useState("");
   const [refresh, setRefresh] = useState(0);
   const runs = useRemote<SavedRunList>(
-    endpoints.studio.list,
+    endpoints.studio.trainingRuns,
     { items: [], roots: [], warnings: [] },
     props.revision + refresh,
     60000,
+    { timeoutMs: 25000, keepOnRefresh: true, priority: "high" },
   );
   const allRuns = runs.data.items.filter((run) => run.kind !== "inference");
   const roots = runs.data.roots;
   const warnings = runs.data.warnings;
   const selectedRun = allRuns.find((run) => run.id === selected);
-  const deleteAction = selectedRun ? (
-    <DeleteSavedRunButton
-      key={selectedRun.id}
-      run={selectedRun}
-      busy={props.busy}
-      act={props.act}
-      onDeleted={() => {
-        setSelected("");
-        setRefresh((value) => value + 1);
-      }}
-    />
+  const runActions = selectedRun ? (
+    <div className="button-group">
+      <RenameSavedRunButton
+        key={selectedRun.id + "-name"}
+        run={selectedRun}
+        busy={props.busy}
+        act={props.act}
+      />
+      <DeleteSavedRunButton
+        key={selectedRun.id}
+        run={selectedRun}
+        busy={props.busy}
+        act={props.act}
+        onDeleted={() => {
+          setSelected("");
+          setRefresh((value) => value + 1);
+        }}
+      />
+    </div>
   ) : undefined;
   const filtered = allRuns.filter(
     (run) =>
@@ -150,9 +163,11 @@ export function SavedResultsPage(
         )}
       </Card>
       <div className="saved-results-detail">
-        {selectedRun ? (
+        {selectedRun || (selected && runs.loading) ? (
           <SavedRunResults
-            action={deleteAction}
+            action={runActions}
+            models={props.models}
+            busy={props.busy}
             go={props.go}
             key={selected}
             selected={selected}

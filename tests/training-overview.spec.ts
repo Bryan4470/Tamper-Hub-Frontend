@@ -58,7 +58,7 @@ test("saved training overview shows recorded timings and missing timestamps", as
       json: { items: [], total: 0, status: "ok", workers: [], gpus: [] },
     });
   });
-  await page.route("**/studio-api/v1/runs", (route) =>
+  await page.route("**/studio-api/v1/runs?kind=training", (route) =>
     route.fulfill({ json: { items: [run], roots: [], warnings: [] } }),
   );
   await page.route("**/studio-api/v1/runs/run_overview", (route) =>

@@ -94,3 +94,37 @@ test("read-only Docker deployment retries only when explicitly enabled", async (
     else process.env.TAMPER_STUDIO_DELETE_READONLY = previous;
   }
 });
+
+test("Docker permission denial retries with run ownership and the parent group after revalidation", async () => {
+  const calls: string[][] = [];
+  let checks = 0;
+  await deleteRunDirectory(
+    "/saved/run",
+    async () => {
+      checks++;
+    },
+    {
+      remove: async () => {
+        throw Object.assign(new Error(), { code: "EACCES" });
+      },
+      stat: async (path) => ({
+        uid: 1003,
+        gid: path === "/saved" ? 65534 : 1003,
+        isDirectory: () => true,
+      }),
+      docker: async (args) => {
+        calls.push(args);
+        assert.equal(checks, calls.length);
+        if (calls.length === 1)
+          throw Object.assign(new Error(), {
+            stderr: "rm: can't remove '/runs/run/file': Permission denied",
+          });
+      },
+    },
+  );
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].includes("--user=1003:1003"));
+  assert.ok(calls[1].includes("--group-add=65534"));
+  assert.ok(!calls[1].some((arg) => arg.startsWith("--cap-add")));
+  assert.deepEqual(calls[1].slice(-3), ["-rf", "--", "/runs/run"]);
+});

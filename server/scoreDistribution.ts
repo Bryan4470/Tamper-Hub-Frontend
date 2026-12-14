@@ -13,6 +13,7 @@ export async function readScoreDistribution(
     string,
     Map<number, { score: number; genuine: number; tamper: number }>
   >();
+  const thresholds = new Map<string, number | null>();
   let total = 0,
     evaluated = 0,
     excluded = 0,
@@ -30,7 +31,7 @@ export async function readScoreDistribution(
       mismatched++;
       continue;
     }
-    const { truth, score } = predictionValues(row);
+    const { truth, score, threshold } = predictionValues(row);
     if (
       truth === null ||
       score === null ||
@@ -40,6 +41,8 @@ export async function readScoreDistribution(
       continue;
     }
     const card = String(row.card_type || "unknown");
+    if (!thresholds.has(card)) thresholds.set(card, threshold);
+    else if (thresholds.get(card) !== threshold) thresholds.set(card, null);
     const scores =
       cards.get(card) ||
       new Map<number, { score: number; genuine: number; tamper: number }>();
@@ -57,6 +60,7 @@ export async function readScoreDistribution(
     evaluated,
     excluded,
     mismatched,
+    thresholds: Object.fromEntries(thresholds),
     cards: Object.fromEntries(
       [...cards].map(([card, scores]) => [
         card,

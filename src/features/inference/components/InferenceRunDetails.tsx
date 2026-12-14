@@ -4,6 +4,7 @@ import { download } from "@/api/artifacts";
 import { emptyPage, type Page, type Row } from "@/api/types";
 import type { HubProps } from "@/app/types";
 import { Table } from "@/components/data-display/Table";
+import { Field } from "@/components/ui/Field";
 import { Card } from "@/components/ui/Card";
 import { Notice } from "@/components/ui/Notice";
 import { Status } from "@/components/ui/Status";
@@ -24,75 +25,50 @@ type PredictionPage = Page & {
 export function InferenceRunDetails(
   props: Pick<HubProps, "revision" | "go" | "act" | "models" | "datasets"> & {
     selected: string;
+    embedded?: boolean;
   },
 ) {
   const { selected } = props;
   const [offset, setOffset] = useState(0);
-  const [reportOpen, setReportOpen] = useState(false);
+  const [artifact, setArtifact] = useState("");
   const details = useRemote<Row>(
     selected ? endpoints.inference.detail(selected) : null,
     {},
     props.revision,
   );
+  const artifacts: string[] = details.data.prediction_artifact_ids || [];
+  const hasReport = Boolean(
+    details.data.output_dir ||
+    (details.data.status === "succeeded" && artifacts.length),
+  );
+  const artifactId = details.data.output_dir
+    ? undefined
+    : artifacts.includes(artifact)
+      ? artifact
+      : artifacts[0];
   const results = useRemote<PredictionPage>(
-    selected ? endpoints.inference.predictions(selected, offset) : null,
+    selected && !hasReport
+      ? endpoints.inference.predictions(selected, offset)
+      : null,
     emptyPage,
     props.revision,
   );
   const summary = results.data.summary;
   const display = describeRun(details.data, props.models, props.datasets);
 
-  if (details.data.output_dir)
-    return (
-      <Card
-        title={display.name}
-        subtitle={
-          display.input
-            ? `${display.description} · ${display.input}`
-            : undefined
-        }
-        action={
-          <button
-            className="secondary"
-            onClick={() => props.go("jobs", details.data.job_id)}
-          >
-            Open job log
-          </button>
-        }
-      >
-        <InferenceReport
-          go={props.go}
-          source={{ runId: selected }}
-          act={props.act}
-          revision={props.revision}
-        />
-      </Card>
-    );
-
-  return (
-    <Card
-      title={display.name}
-      subtitle={
-        display.input ? `${display.description} · ${display.input}` : undefined
-      }
-      action={
-        <button
-          className="secondary"
-          onClick={() => props.go("jobs", details.data.job_id)}
-        >
-          Open job log
-        </button>
-      }
-    >
+  const content = (
+    <>
       <Notice error>
         {details.error || details.data.error || results.error}
       </Notice>
-      <div className="detail-summary">
-        <Status value={details.data.status} />
-        <span>{details.data.processed_samples || 0} processed</span>
-        <span>{details.data.failed_samples || 0} failures</span>
-      </div>
-      {summary && summary.total > 0 && (
+      {!hasReport && (
+        <div className="detail-summary">
+          <Status value={details.data.status} />
+          <span>{details.data.processed_samples || 0} processed</span>
+          <span>{details.data.failed_samples || 0} failures</span>
+        </div>
+      )}
+      {!hasReport && summary && summary.total > 0 && (
         <section
           aria-label="Prediction summary"
           className="notice"
@@ -110,32 +86,55 @@ export function InferenceRunDetails(
           )}
         </section>
       )}
-      {details.data.prediction_artifact_ids?.length > 0 && (
-        <div className="form-actions">
-          {(details.data.prediction_artifact_ids as string[]).map(
-            (id, index) => (
-              <button
-                key={id}
-                className="secondary"
-                onClick={() =>
-                  props.act(
-                    () =>
-                      download(
-                        id,
-                        details.data.request?.output_name ||
-                          `predictions_${index + 1}.csv`,
-                      ),
-                    "Predictions downloaded.",
-                  )
-                }
+      {hasReport && (
+        <>
+          {artifactId && artifacts.length > 1 && (
+            <Field label="Prediction results">
+              <select
+                value={artifactId}
+                onChange={(event) => setArtifact(event.target.value)}
               >
-                Download results CSV
-                {details.data.prediction_artifact_ids.length > 1
-                  ? ` ${index + 1}`
-                  : ""}
-              </button>
-            ),
+                {artifacts.map((id, index) => (
+                  <option value={id} key={id}>
+                    Predictions {index + 1} · {id}
+                  </option>
+                ))}
+              </select>
+            </Field>
           )}
+          <InferenceReport
+            key={artifactId || selected}
+            go={props.go}
+            source={{ runId: selected, artifactId }}
+            act={props.act}
+            revision={props.revision}
+          />
+        </>
+      )}
+      {!details.data.output_dir && artifacts.length > 0 && (
+        <div className="form-actions">
+          {artifacts.map((id, index) => (
+            <button
+              key={id}
+              className="secondary"
+              onClick={() =>
+                props.act(
+                  () =>
+                    download(
+                      id,
+                      details.data.request?.output_name ||
+                        `predictions_${index + 1}.csv`,
+                    ),
+                  "Predictions downloaded.",
+                )
+              }
+            >
+              Download results CSV
+              {details.data.prediction_artifact_ids.length > 1
+                ? ` ${index + 1}`
+                : ""}
+            </button>
+          ))}
           <button
             className="primary"
             onClick={() =>
@@ -149,23 +148,7 @@ export function InferenceRunDetails(
           </button>
         </div>
       )}
-      {details.data.prediction_artifact_ids?.length > 0 && (
-        <details
-          className="inner-details"
-          onToggle={(event) => setReportOpen(event.currentTarget.open)}
-        >
-          <summary>Full results report</summary>
-          {reportOpen && (
-            <InferenceReport
-              go={props.go}
-              source={{ runId: selected }}
-              act={props.act}
-              revision={props.revision}
-            />
-          )}
-        </details>
-      )}
-      {results.data.items.length > 0 && (
+      {!hasReport && results.data.items.length > 0 && (
         <Table
           rows={results.data.items}
           columns={[
@@ -212,18 +195,39 @@ export function InferenceRunDetails(
           ]}
         />
       )}
-      <div className="pagination">
-        <span>{results.data.total} predictions</span>
-        <button disabled={!offset} onClick={() => setOffset((o) => o - 25)}>
-          Previous
-        </button>
+      {!hasReport && (
+        <div className="pagination">
+          <span>{results.data.total} predictions</span>
+          <button disabled={!offset} onClick={() => setOffset((o) => o - 25)}>
+            Previous
+          </button>
+          <button
+            disabled={offset + 25 >= results.data.total}
+            onClick={() => setOffset((o) => o + 25)}
+          >
+            Next
+          </button>
+        </div>
+      )}
+    </>
+  );
+  if (props.embedded) return content;
+  return (
+    <Card
+      title={display.name}
+      subtitle={
+        display.input ? `${display.description} · ${display.input}` : undefined
+      }
+      action={
         <button
-          disabled={offset + 25 >= results.data.total}
-          onClick={() => setOffset((o) => o + 25)}
+          className="secondary"
+          onClick={() => props.go("jobs", details.data.job_id)}
         >
-          Next
+          Open job log
         </button>
-      </div>
+      }
+    >
+      {content}
     </Card>
   );
 }

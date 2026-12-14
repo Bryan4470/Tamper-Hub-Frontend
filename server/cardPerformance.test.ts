@@ -181,3 +181,42 @@ test("test manifests use preserved original CSV provenance", async () => {
   );
   assert.equal(result.datasets![0].far, 1);
 });
+
+test("per-side overrides rescore saved predictions including ties and legacy CSV folders", async () => {
+  const samples: ResultRow[] = [
+    {
+      card_type: "mykadfront_2026",
+      source_csv: "front.csv",
+      prob_tampered: 0.6,
+      ground_truth: "tamper",
+      prediction: "tamper",
+      threshold: 0.5,
+    },
+    {
+      source_csv: "/data/mykadback/back.csv",
+      prob_tampered: 0.25,
+      ground_truth: "genuine",
+      prediction: "genuine",
+      threshold: 0.5,
+    },
+  ];
+  const custom = await cardPerformance(
+    rows(samples),
+    "epoch_1",
+    "test",
+    new Map([
+      ["mykadfront", 0.75],
+      ["mykadback", 0.25],
+    ]),
+  );
+  assert.equal(custom.overall.fn, 1);
+  assert.equal(custom.overall.fp, 1);
+  const frontOnly = await cardPerformance(
+    rows(samples),
+    "epoch_1",
+    "test",
+    new Map([["mykadfront", 0.75]]),
+  );
+  assert.equal(frontOnly.overall.fn, 1);
+  assert.equal(frontOnly.overall.fp, 0);
+});

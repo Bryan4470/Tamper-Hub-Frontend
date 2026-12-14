@@ -1,3 +1,5 @@
+import { RunInferencePaths } from "@/features/inference/components/RunInferencePaths";
+import { useInferencePaths } from "@/hooks/useInferencePaths";
 import { useState } from "react";
 import { endpoints } from "@/api/endpoints";
 import { emptyPage, type Page } from "@/api/types";
@@ -14,6 +16,8 @@ import { DeleteJobButton } from "@/features/jobs/components/DeleteJobButton";
 import { useRemote } from "@/hooks/useRemote";
 
 export function InferencePage(props: HubProps) {
+  const library = useInferencePaths(props.revision);
+  const [pathsOpened, setPathsOpened] = useState(false);
   const [selected, setSelected] = useState(
       props.target.startsWith("inference_") ? props.target : "",
     ),
@@ -41,7 +45,25 @@ export function InferencePage(props: HubProps) {
         </>
       )}
       <div hidden={Boolean(selected)}>
+        <details
+          className="card"
+          onToggle={(event) => {
+            if (event.currentTarget.open) setPathsOpened(true);
+          }}
+        >
+          <summary>Inference paths</summary>
+          {pathsOpened && (
+            <RunInferencePaths
+              library={library}
+              revision={props.revision}
+              models={props.models}
+              gpus={props.gpus}
+              onOpen={setSelected}
+            />
+          )}
+        </details>
         <DirectInferenceForm
+          library={library}
           {...props}
           initialModel={props.target.startsWith("model_") ? props.target : ""}
           onCreated={setSelected}

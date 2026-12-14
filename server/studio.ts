@@ -1,16 +1,30 @@
+import { parse } from "yaml";
+import { leaderboardRule } from "../src/utils/leaderboardRule.ts";
 import { readScoreDistribution } from "./scoreDistribution.ts";
 import { deleteRunDirectory } from "./deleteRunDirectory.ts";
 import { saveGradcamBatch } from "./gradcamBatch.ts";
 import {
+  applyCardThreshold,
   cardPerformance,
   checkpointName,
   sourceCsv,
   confusionCell,
 } from "./cardPerformance.ts";
-import { createHash } from "node:crypto";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { notebookPath } from "./notebook.ts";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import {
   basename,
+  dirname,
   extname,
   isAbsolute,
   join,
@@ -96,7 +110,10 @@ export function studioRoots(env = process.env): Roots {
   };
 }
 
-export function createStudioReader(roots: Roots) {
+export function createStudioReader(
+  roots: Roots,
+  namesDirectory = join(dirname(notebookPath()), "run-names"),
+) {
   const allowed = [
     roots.checkpoints,
     ...(roots.hubCheckpoints ? [roots.hubCheckpoints] : []),
@@ -134,16 +151,61 @@ export function createStudioReader(roots: Roots) {
     return value as Record<string, unknown>;
   }
 
+  // A migrated run can retain its path-derived IDs through its original sibling symlink.
+  async function identityDirectory(directory: string) {
+    const { originalFolder } = await metadata(
+      join(directory, ".tamper-hub-identity.json"),
+    );
+    if (
+      typeof originalFolder !== "string" ||
+      basename(originalFolder) !== originalFolder ||
+      !originalFolder ||
+      originalFolder === "." ||
+      originalFolder === ".."
+    )
+      return directory;
+    const original = join(dirname(directory), originalFolder);
+    return (await realpath(original).catch(() => null)) === directory
+      ? original
+      : directory;
+  }
+
   async function entries(path: string) {
     return readdir(await safe(path), { withFileTypes: true });
   }
 
-  function publicRun(run: Run): SavedRun {
+  async function publicRun(run: Run): Promise<SavedRun> {
     const { metadata: _metadata, ...value } = run;
+    if (run.kind !== "inference") {
+      try {
+        value.name = await readFile(join(namesDirectory, run.id), "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
     return value;
   }
 
-  async function list(): Promise<SavedRunList> {
+  async function renameRun(id: string, input: unknown) {
+    const name = typeof input === "string" ? input.trim() : "";
+    if (!name || name.length > 120)
+      throw new Error("Enter a run name between 1 and 120 characters.");
+    const run = await runById(id);
+    if (run.kind === "inference")
+      throw new Error("Select a saved training run.");
+    await mkdir(namesDirectory, { recursive: true });
+    const path = join(namesDirectory, run.id);
+    const temporary = path + "." + randomUUID();
+    try {
+      await writeFile(temporary, name, { flag: "wx", mode: 0o600 });
+      await rename(temporary, path);
+    } finally {
+      await rm(temporary, { force: true });
+    }
+    return { id, name };
+  }
+
+  async function list(trainingOnly = false): Promise<SavedRunList> {
     const found = new Map<string, Run>();
     const warnings: string[] = [];
     const warn = (path: string, error: unknown) =>
@@ -156,7 +218,9 @@ export function createStudioReader(roots: Roots) {
       record: Record<string, unknown> = {},
     ) {
       const directory = await safe(path);
-      const id = idFor(directory);
+      const id = idFor(
+        isTraining(kind) ? await identityDirectory(directory) : directory,
+      );
       if (found.has(id)) return;
       const history = await exists(join(directory, "logs/training_log.csv"));
       if (
@@ -233,59 +297,69 @@ export function createStudioReader(roots: Roots) {
           record,
         );
     });
-    await scanChildren(
-      join(roots.workspace, "inference_jobs"),
-      async (path) => {
-        const record = await metadata(join(path, "job.json"));
-        if (typeof record.output_dir === "string" && record.output_dir)
-          await add(
-            resolve(roots.project, record.output_dir),
-            "inference",
-            record,
+    if (trainingOnly) {
+      runs = new Map(
+        [...runs]
+          .filter(([, run]) => run.kind === "inference")
+          .concat([...found]),
+      );
+    } else {
+      await scanChildren(
+        join(roots.workspace, "inference_jobs"),
+        async (path) => {
+          const record = await metadata(join(path, "job.json"));
+          if (typeof record.output_dir === "string" && record.output_dir)
+            await add(
+              resolve(roots.project, record.output_dir),
+              "inference",
+              record,
+            );
+        },
+      );
+      const visited = new Set<string>();
+      async function scanInference(path: string, depth: number): Promise<void> {
+        const resolved = await safe(path);
+        if (await exists(join(resolved, ".incomplete"))) return;
+        if (visited.has(resolved)) return;
+        visited.add(resolved);
+        if (visited.size > 5000)
+          throw new Error(
+            "Result discovery reached 5000 folders; narrow TAMPER_STUDIO_RESULTS",
           );
-      },
-    );
-    const visited = new Set<string>();
-    async function scanInference(path: string, depth: number): Promise<void> {
-      const resolved = await safe(path);
-      if (await exists(join(resolved, ".incomplete"))) return;
-      if (visited.has(resolved)) return;
-      visited.add(resolved);
-      if (visited.size > 5000)
-        throw new Error(
-          "Result discovery reached 5000 folders; narrow TAMPER_STUDIO_RESULTS",
+        if (await exists(join(resolved, "inference_out.csv"))) {
+          await add(resolved, "inference");
+          return;
+        }
+        if (depth === 0) return;
+        await scanChildren(resolved, (child) =>
+          scanInference(child, depth - 1),
         );
-      if (await exists(join(resolved, "inference_out.csv"))) {
-        await add(resolved, "inference");
-        return;
       }
-      if (depth === 0) return;
-      await scanChildren(resolved, (child) => scanInference(child, depth - 1));
-    }
-    for (const root of [
-      join(roots.workspace, "inference_results"),
-      roots.results,
-      ...(roots.legacyResults ? [roots.legacyResults] : []),
-    ]) {
-      try {
-        await scanInference(root, 8);
-      } catch (error) {
-        warn(root, error);
+      for (const root of [
+        join(roots.workspace, "inference_results"),
+        roots.results,
+        ...(roots.legacyResults ? [roots.legacyResults] : []),
+      ]) {
+        try {
+          await scanInference(root, 8);
+        } catch (error) {
+          warn(root, error);
+        }
       }
+      runs = found;
+      scanned = true;
     }
-    runs = found;
-    scanned = true;
     return {
-      items: [...runs.values()]
-        .map(publicRun)
-        .sort((a, b) => b.modified.localeCompare(a.modified)),
+      items: (await Promise.all([...found.values()].map(publicRun))).sort(
+        (a, b) => b.modified.localeCompare(a.modified),
+      ),
       roots: allowed,
       warnings,
     };
   }
 
   async function runById(id: string) {
-    if (!scanned) await list();
+    if (!scanned && !runs.has(id)) await list();
     const run = runs.get(id);
     if (!run)
       throw new Error("Saved run not found. Refresh the saved results list.");
@@ -316,6 +390,7 @@ export function createStudioReader(roots: Roots) {
       await verifyUnlinked(directory);
     });
     runs.delete(id);
+    await rm(join(namesDirectory, id), { force: true });
     return { deleted: id };
   }
 
@@ -475,7 +550,7 @@ export function createStudioReader(roots: Roots) {
       }
     }
     return {
-      run: publicRun(run),
+      run: await publicRun(run),
       history,
       metrics,
       warnings,
@@ -486,9 +561,9 @@ export function createStudioReader(roots: Roots) {
   }
 
   async function checkpoints(): Promise<{ items: SavedCheckpoint[] }> {
-    await list();
+    const saved = await list(true);
     const items: SavedCheckpoint[] = [];
-    for (const run of runs.values()) {
+    for (const run of saved.items) {
       if (run.kind !== "training" && run.kind !== "training-legacy") continue;
       const configPath = join(run.directory, "config.yaml");
       if (!(await exists(configPath))) continue;
@@ -496,11 +571,16 @@ export function createStudioReader(roots: Roots) {
       const files = await readdir(directory, { withFileTypes: true }).catch(
         () => [],
       );
+      const identity = await identityDirectory(run.directory);
       for (const file of files) {
         if (!file.isFile() || !/\.(pth|pt)$/.test(file.name)) continue;
         const checkpointPath = await safe(join(directory, file.name));
         items.push({
-          id: idFor(checkpointPath),
+          id: idFor(
+            identity === run.directory
+              ? checkpointPath
+              : join(identity, relative(run.directory, checkpointPath)),
+          ),
           run_id: run.id,
           run_name: run.name,
           run_kind: run.kind,
@@ -619,6 +699,19 @@ export function createStudioReader(roots: Roots) {
     };
   }
 
+  function readThresholds(params: URLSearchParams) {
+    const thresholds = new Map<string, number>();
+    for (const card of ["mykadfront", "mykadback"]) {
+      const raw = params.get(card);
+      if (raw === null) continue;
+      const cutoff = Number(raw);
+      if (!raw.trim() || !Number.isFinite(cutoff) || cutoff < 0 || cutoff > 1)
+        throw new Error("Threshold must be between 0 and 1.");
+      thresholds.set(card, cutoff);
+    }
+    return thresholds;
+  }
+
   async function table(
     id: string,
     artifactId: string,
@@ -651,15 +744,19 @@ export function createStudioReader(roots: Roots) {
       items: ResultRow[] = [];
     let total = 0,
       unfiltered = 0;
+    const thresholds = readThresholds(query);
     let rowIndex = -1;
-    for await (const raw of rowsFor(run, artifact)) {
+    for await (const saved of rowsFor(run, artifact)) {
+      const raw = applyCardThreshold(saved, thresholds);
       rowIndex++;
       unfiltered++;
       if (source !== null || cell) {
         const expected = checkpointName(
           basename(artifact.filename).replace(/\.csv(\.gz)?$/, ""),
         );
-        const split = String(raw.split || "").replace(/^val$/, "validation");
+        const split = String(raw.split || "")
+          .toLowerCase()
+          .replace(/^val$/, "validation");
         if (
           (raw.checkpoint && checkpointName(raw.checkpoint) !== expected) ||
           (split && split !== artifact.split)
@@ -705,6 +802,7 @@ export function createStudioReader(roots: Roots) {
     artifactId: string,
     source: string,
     outcome: string,
+    params = new URLSearchParams(),
   ) {
     const run = await runById(id);
     if (
@@ -717,6 +815,8 @@ export function createStudioReader(roots: Roots) {
       source_csv: source,
       confusion: outcome,
     });
+    for (const [card, cutoff] of readThresholds(params))
+      query.set(card, String(cutoff));
     const result = await table(id, artifactId, query, true);
     return saveGradcamBatch(roots.workspace, result.items, source, outcome);
   }
@@ -885,7 +985,174 @@ export function createStudioReader(roots: Roots) {
     };
   }
 
-  async function performance(id: string, artifactId: string) {
+  async function leaderboard(
+    id: string,
+    artifactId: string,
+    params: URLSearchParams,
+    signal?: AbortSignal,
+  ) {
+    const run = await runById(id);
+    const files = await artifacts(run);
+    const board = files.find((file) => file.id === artifactId);
+    const rule = board && leaderboardRule(board.filename);
+    const thresholds = readThresholds(params);
+    if (!board || !rule || !thresholds.size)
+      throw new Error("Select a saved leaderboard and apply a threshold.");
+
+    const configPath = join(run.directory, "config.yaml");
+    const config = (await exists(configPath))
+      ? parse(await textFile(configPath))
+      : {};
+    const limit = (key: string, fallback: number) => {
+      const value = config?.evaluation?.[key] ?? fallback;
+      if (
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > 1
+      )
+        throw new Error(`Invalid evaluation.${key} in the run configuration.`);
+      return value;
+    };
+    const farCap = limit("far_constraint_threshold", 0.01);
+    const frrCap = limit("frr_constraint_threshold", 0.08);
+    const splitFiles = files.filter((file) => file.split === board.split);
+    const summary = splitFiles.find(
+      (file) => basename(file.filename) === "checkpoint_summary.csv",
+    );
+    const candidates = new Map<string, ResultRow>();
+    for (const file of summary ? [summary, board] : [board]) {
+      for await (const row of rowsFor(run, file)) {
+        const name = checkpointName(row.checkpoint);
+        if (name && !candidates.has(name)) candidates.set(name, row);
+      }
+    }
+    const predictions = new Map<string, Artifact>();
+    for (const file of splitFiles.filter(
+      (file) => file.kind === "predictions",
+    )) {
+      const name = checkpointName(
+        basename(file.filename).replace(/\.csv(\.gz)?$/, ""),
+      );
+      if (!predictions.has(name)) predictions.set(name, file);
+      if (!candidates.has(name)) candidates.set(name, {});
+    }
+    const rows: ResultRow[] = [];
+    const skipped: string[] = [];
+    for (const [checkpoint, saved] of candidates) {
+      signal?.throwIfAborted();
+      if (rule.name !== "far_under_frr" && !checkpoint.startsWith("epoch_"))
+        continue;
+      const file = predictions.get(checkpoint);
+      if (!file) {
+        skipped.push(checkpoint);
+        continue;
+      }
+      const { overall, warnings } = await cardPerformance(
+        rowsFor(run, file),
+        checkpoint,
+        board.split,
+        thresholds,
+      );
+      const counts = [saved.tp, saved.tn, saved.fp, saved.fn];
+      const expected = counts.every((count) => typeof count === "number")
+        ? counts.reduce<number>((sum, count) => sum + Number(count), 0)
+        : null;
+      if (
+        !overall.evaluated ||
+        overall.excluded ||
+        warnings.length ||
+        (expected !== null && overall.evaluated !== expected)
+      ) {
+        skipped.push(checkpoint);
+        continue;
+      }
+      rows.push({
+        checkpoint,
+        epoch:
+          saved.epoch ??
+          (/^epoch_(\d+)$/.test(checkpoint)
+            ? Number(checkpoint.slice(6))
+            : null),
+        ...Object.fromEntries(
+          [
+            "accuracy",
+            "precision",
+            "recall",
+            "f1_score",
+            "f2_score",
+            "auc_roc",
+            "frr",
+            "far",
+            "tp",
+            "tn",
+            "fp",
+            "fn",
+          ].map((key) => [key, overall[key]]),
+        ),
+        ...(saved.evaluation_seconds != null
+          ? { evaluation_seconds: saved.evaluation_seconds }
+          : {}),
+        far_constraint_met:
+          typeof overall.far === "number" && overall.far <= farCap,
+      });
+    }
+    if (rule.name !== "far_under_frr") {
+      for (const row of rows) {
+        const far = row.far,
+          frr = row.frr;
+        row.pareto_frontier =
+          typeof far === "number" &&
+          typeof frr === "number" &&
+          !rows.some(
+            (other) =>
+              typeof other.far === "number" &&
+              typeof other.frr === "number" &&
+              other.far <= far &&
+              other.frr <= frr &&
+              (other.far < far || other.frr < frr),
+          );
+      }
+    }
+    const eligible = rows.filter((row) => {
+      if (rule.name === "production") return row.far_constraint_met;
+      if (rule.name === "far_under_frr")
+        return (
+          row.far !== null && typeof row.frr === "number" && row.frr <= frrCap
+        );
+      return true;
+    });
+    eligible.sort((a, b) => {
+      for (const field of rule.order) {
+        const descending = field.startsWith("-");
+        const key = descending ? field.slice(1) : field;
+        const left = a[key],
+          right = b[key];
+        if (left === right) continue;
+        if (left == null) return 1;
+        if (right == null) return -1;
+        return (Number(left) - Number(right)) * (descending ? -1 : 1);
+      }
+      return 0;
+    });
+    return {
+      items: eligible.map<ResultRow>((row, index) => ({
+        rank: index + 1,
+        ...row,
+      })),
+      warnings: skipped.length
+        ? [
+            `Missing or incomplete saved predictions for ${skipped.join(", ")}. These checkpoints were excluded.`,
+          ]
+        : [],
+    };
+  }
+
+  async function performance(
+    id: string,
+    artifactId: string,
+    params = new URLSearchParams(),
+  ) {
     const run = await runById(id);
     const artifact = (await artifacts(run)).find(
       (item) =>
@@ -898,7 +1165,12 @@ export function createStudioReader(roots: Roots) {
     const checkpoint = checkpointName(
       basename(artifact.filename).replace(/\.csv(\.gz)?$/, ""),
     );
-    return cardPerformance(rowsFor(run, artifact), checkpoint, artifact.split);
+    return cardPerformance(
+      rowsFor(run, artifact),
+      checkpoint,
+      artifact.split,
+      readThresholds(params),
+    );
   }
 
   async function scoreDistribution(id: string, artifactId: string) {
@@ -930,6 +1202,8 @@ export function createStudioReader(roots: Roots) {
   }
 
   return {
+    leaderboard,
+    renameRun,
     deleteRun,
     list,
     detail,

@@ -28,6 +28,7 @@ export function EpochImageViewer({
   checkpoint,
   artifactId,
   csv,
+  thresholds,
   initialCell,
   revision,
   onClose,
@@ -37,6 +38,7 @@ export function EpochImageViewer({
   checkpoint: string;
   artifactId: string;
   csv: string;
+  thresholds: Record<string, string>;
   initialCell: string;
   revision: number;
   onClose: () => void;
@@ -51,7 +53,14 @@ export function EpochImageViewer({
   const [offset, setOffset] = useState(0);
   const [expanded, setExpanded] = useState<number | null>(null);
   const remote = useRemote<SavedTable>(
-    endpoints.studio.csvImages(runId, artifactId, csv, cell, offset),
+    endpoints.studio.csvImages(
+      runId,
+      artifactId,
+      csv,
+      cell,
+      offset,
+      thresholds,
+    ),
     { items: [], columns: [], total: 0, unfiltered: 0, offset: 0, limit: 12 },
     revision,
     60000,
@@ -113,7 +122,7 @@ export function EpochImageViewer({
         <>
           <p>
             {remote.data.total} matching images · {outcomes[cell]}. Images are
-            read from the server; predictions are from the saved epoch.
+            read from the server; outcomes use the selected thresholds.
           </p>
           <button
             type="button"
@@ -129,7 +138,13 @@ export function EpochImageViewer({
               setBatchError("");
               try {
                 const batch = await api<GradcamBatch>(
-                  endpoints.studio.gradcamBatch(runId, artifactId, csv, cell),
+                  endpoints.studio.gradcamBatch(
+                    runId,
+                    artifactId,
+                    csv,
+                    cell,
+                    thresholds,
+                  ),
                   { method: "POST" },
                 );
                 go(

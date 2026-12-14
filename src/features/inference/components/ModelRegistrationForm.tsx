@@ -1,3 +1,4 @@
+import { checkpointModelName, MODEL_NAME_LIMIT } from "@/utils/modelName";
 import { type FormEvent, useState } from "react";
 import { submit } from "@/api/client";
 import { endpoints } from "@/api/endpoints";
@@ -49,7 +50,7 @@ export function ModelRegistrationForm(
     setCheckpointPath(checkpoint.checkpoint_path);
     setConfigPath(checkpoint.config_path);
     if (!customName)
-      setModelName(`${checkpoint.run_name} · ${checkpoint.name}`);
+      setModelName(checkpointModelName(checkpoint.run_name, checkpoint.name));
   }
 
   function register(e: FormEvent) {
@@ -128,6 +129,7 @@ export function ModelRegistrationForm(
             <input
               required
               value={modelName}
+              maxLength={MODEL_NAME_LIMIT}
               onChange={(e) => {
                 setModelName(e.target.value);
                 setCustomName(Boolean(e.target.value.trim()));

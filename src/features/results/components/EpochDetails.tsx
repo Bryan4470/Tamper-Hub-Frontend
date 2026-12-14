@@ -1,9 +1,16 @@
+import { EpochThresholdForm } from "@/features/results/components/EpochThresholdForm";
+import { checkpointModelName } from "@/utils/modelName";
 import type { HubProps } from "@/app/types";
 import { EpochCsvResults } from "@/features/results/components/EpochCsvResults";
 import { MetricLabel } from "@/components/data-display/MetricLabel";
 import { useState } from "react";
+import { submit } from "@/api/client";
 import { endpoints } from "@/api/endpoints";
-import type { EpochList } from "@/api/studioTypes";
+import type {
+  EpochList,
+  CardPerformance,
+  SavedCheckpointList,
+} from "@/api/studioTypes";
 import { Empty } from "@/components/ui/Empty";
 import { Field } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
@@ -13,16 +20,20 @@ import { pct } from "@/utils/format";
 
 export function EpochDetails({
   go,
+  act,
+  busy,
+  models,
   runId,
   revision,
   initialSplit = "validation",
   initialCheckpoint = "",
-}: {
-  go: HubProps["go"];
+  initialThresholds = {},
+}: Pick<HubProps, "go" | "act" | "busy" | "models"> & {
   runId: string;
   revision: number;
   initialSplit?: string;
   initialCheckpoint?: string;
+  initialThresholds?: Record<string, string>;
 }) {
   const remote = useRemote<EpochList>(
     endpoints.studio.epochs(runId),
@@ -40,7 +51,38 @@ export function EpochDetails({
   const epochs = remote.data.items.filter((item) => item.split === activeSplit);
   const epoch =
     epochs.find((item) => item.checkpoint === checkpoint) || epochs[0];
-  const constraint = epoch?.metrics.far_constraint_met;
+  const [selectedArtifact, setSelectedArtifact] = useState("");
+  const [thresholds, setThresholds] = useState(initialThresholds);
+  const prediction =
+    epoch?.predictions.find((item) => item.id === selectedArtifact) ||
+    epoch?.predictions[0];
+  const performance = useRemote<CardPerformance | null>(
+    prediction
+      ? endpoints.studio.performance(runId, prediction.id, thresholds)
+      : null,
+    null,
+    revision,
+    60000,
+  );
+  const tuning = !!prediction && Object.keys(thresholds).length > 0;
+  const metrics = tuning
+    ? (performance.data?.overall ?? {})
+    : (epoch?.metrics ?? {});
+  const catalog = useRemote<SavedCheckpointList>(
+    endpoints.studio.checkpoints,
+    { items: [] },
+    revision,
+    60000,
+  );
+  const saved = catalog.data.items.find(
+    (item) =>
+      item.run_id === runId &&
+      item.name.replace(/\.(pth|pt)$/, "") ===
+        epoch?.checkpoint.replace(/\.(pth|pt)$/, ""),
+  );
+  const registered =
+    saved && models.some((m) => m.checkpoint_path === saved.checkpoint_path);
+  const constraint = tuning ? null : epoch?.metrics.far_constraint_met;
   const constraintMet =
     constraint === true ||
     constraint === 1 ||
@@ -85,11 +127,72 @@ export function EpochDetails({
               </select>
             </Field>
           </div>
+          {epoch.predictions.length > 1 && (
+            <Field label="Epoch prediction file">
+              <select
+                value={prediction?.id}
+                onChange={(event) => setSelectedArtifact(event.target.value)}
+              >
+                {epoch.predictions.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.filename}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {prediction ? (
+            <EpochThresholdForm
+              thresholds={thresholds}
+              onApply={setThresholds}
+            />
+          ) : (
+            <p className="muted">
+              Threshold tuning requires saved per-image predictions for this
+              checkpoint and split.
+            </p>
+          )}
+          <Notice error>{performance.error}</Notice>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy || !saved || !!registered}
+              onClick={() => {
+                if (!saved) return;
+                void act(async () => {
+                  await submit(
+                    endpoints.models.create,
+                    {
+                      name: checkpointModelName(saved.run_name, saved.name),
+                      checkpoint_path: saved.checkpoint_path,
+                      config_path: saved.config_path,
+                    },
+                    false,
+                  );
+                  go("models");
+                }, "Checkpoint added to Models.");
+              }}
+            >
+              {registered ? "Already in Models" : "Add to Models"}
+            </button>
+            {!catalog.loading && !catalog.error && !saved && (
+              <span className="muted">
+                No saved checkpoint file and configuration are available for
+                this epoch.
+              </span>
+            )}
+          </div>
+          <Notice error>{catalog.error}</Notice>
           <p className="muted">
             {activeSplit === "validation"
               ? "Use validation results for checkpoint selection."
               : "Test results are for final evaluation."}{" "}
-            Source: {epoch.metric_source || "No saved aggregate metrics"}.
+            Source:{" "}
+            {tuning
+              ? "Saved predictions with custom thresholds"
+              : epoch.metric_source || "No saved aggregate metrics"}
+            .
           </p>
           <div className="epoch-metric-grid">
             {[
@@ -102,13 +205,11 @@ export function EpochDetails({
             ].map(([key, label]) => (
               <div className="metric" key={key}>
                 <MetricLabel metric={key} label={label} />
-                <strong>{pct(epoch.metrics[key])}</strong>
+                <strong>{pct(metrics[key])}</strong>
               </div>
             ))}
           </div>
-          {["tp", "tn", "fp", "fn"].some(
-            (key) => epoch.metrics[key] != null,
-          ) && (
+          {["tp", "tn", "fp", "fn"].some((key) => metrics[key] != null) && (
             <div className="epoch-count-grid">
               {[
                 ["tp", "True tamper"],
@@ -119,9 +220,9 @@ export function EpochDetails({
                 <div className="metric" key={key}>
                   <MetricLabel metric={key} label={label} />
                   <strong>
-                    {epoch.metrics[key] == null
+                    {metrics[key] == null
                       ? "N/A"
-                      : Number(epoch.metrics[key]).toLocaleString()}
+                      : Number(metrics[key]).toLocaleString()}
                   </strong>
                 </div>
               ))}
@@ -133,17 +234,26 @@ export function EpochDetails({
             </p>
           )}
           <CardTypeMetrics
-            key={`${activeSplit}:${epoch.checkpoint}`}
-            runId={runId}
-            predictions={epoch.predictions}
-            revision={revision}
+            prediction={prediction}
+            performance={performance.data}
+            loading={performance.loading}
           />
           <EpochCsvResults
             go={go}
-            key={`${runId}:${activeSplit}:${epoch.checkpoint}`}
+            key={JSON.stringify([
+              runId,
+              activeSplit,
+              epoch.checkpoint,
+              prediction?.id,
+              thresholds,
+            ])}
             runId={runId}
             epoch={epoch}
             revision={revision}
+            prediction={prediction}
+            performance={performance.data}
+            loading={performance.loading}
+            thresholds={thresholds}
           />
         </>
       ) : (

@@ -6,13 +6,12 @@ import type {
   CardPerformance,
   EpochRecord,
   ResultRow,
+  SavedArtifact,
 } from "@/api/studioTypes";
-import { endpoints } from "@/api/endpoints";
 import { Table } from "@/components/data-display/Table";
 import { Field } from "@/components/ui/Field";
 import { Empty } from "@/components/ui/Empty";
 import { Notice } from "@/components/ui/Notice";
-import { useRemote } from "@/hooks/useRemote";
 import { pct } from "@/utils/format";
 
 const metricGroups = {
@@ -52,14 +51,22 @@ export function EpochCsvResults({
   runId,
   epoch,
   revision,
+  prediction,
+  performance,
+  loading,
+  thresholds,
 }: {
   revision: number;
   go: HubProps["go"];
   runId: string;
   epoch: EpochRecord;
+  prediction?: SavedArtifact;
+  performance: CardPerformance | null;
+  loading: boolean;
+  thresholds: Record<string, string>;
 }) {
   const [metricGroup, setMetricGroup] =
-    useState<keyof typeof metricGroups>("Summary");
+    useState<keyof typeof metricGroups>("Confusion matrix");
   const [viewer, setViewer] = useState<{
     csv: string;
     cell: string;
@@ -79,17 +86,8 @@ export function EpochCsvResults({
       }),
     );
   }
-  const [selected, setSelected] = useState("");
-  const prediction =
-    epoch.predictions.find((item) => item.id === selected) ||
-    epoch.predictions[0];
-  const remote = useRemote<CardPerformance | null>(
-    prediction ? endpoints.studio.performance(runId, prediction.id) : null,
-    null,
-    revision,
-    60000,
-  );
-  const rows = remote.data?.datasets || epoch.datasets;
+  const tuning = !!prediction && Object.keys(thresholds).length > 0;
+  const rows = performance?.datasets ?? (tuning ? [] : epoch.datasets);
   const cardOrder = [
     "mykadfront",
     "mykadback",
@@ -115,34 +113,16 @@ export function EpochCsvResults({
       <h4>Per-CSV metrics for this epoch</h4>
       <p className="muted">
         {epoch.checkpoint} · {epoch.split}. Metrics use saved predictions and
-        their recorded thresholds. Missing or undefined metrics appear as N/A.
+        the selected thresholds. Missing or undefined metrics appear as N/A.
       </p>
-      {epoch.predictions.length > 1 && (
-        <Field label="Per-CSV prediction file">
-          <select
-            value={prediction.id}
-            onChange={(event) => {
-              setSelected(event.target.value);
-              setViewer(null);
-            }}
-          >
-            {epoch.predictions.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.filename}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      <Notice error>{remote.error}</Notice>
-      {remote.data?.warnings.map((warning) => (
+      {performance?.warnings.map((warning) => (
         <Notice key={warning}>{warning}</Notice>
       ))}
-      {remote.loading ? (
+      {loading ? (
         <p role="status">Reading per-CSV metrics…</p>
       ) : rows.length ? (
         <>
-          {!remote.data?.datasets && (
+          {!performance?.datasets && (
             <p className="muted">Showing saved per-CSV summary metrics.</p>
           )}
           <Field label="Per-CSV metrics displayed">
@@ -184,7 +164,7 @@ export function EpochCsvResults({
                           <button
                             type="button"
                             className="text-button csv-display-name"
-                            disabled={!prediction || !remote.data?.datasets}
+                            disabled={!prediction || !performance?.datasets}
                             title={String(row[key])}
                             onClick={() => openImages(String(row.csv))}
                           >
@@ -192,7 +172,7 @@ export function EpochCsvResults({
                           </button>
                         ) : ["tp", "tn", "fp", "fn"].includes(key) &&
                           prediction &&
-                          remote.data?.datasets ? (
+                          performance?.datasets ? (
                           <button
                             type="button"
                             className="text-button"
@@ -224,6 +204,7 @@ export function EpochCsvResults({
             runId={runId}
             artifactId={prediction.id}
             csv={viewer.csv}
+            thresholds={thresholds}
             initialCell={viewer.cell}
             revision={revision}
             onClose={() => setViewer(null)}

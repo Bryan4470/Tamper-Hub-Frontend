@@ -121,6 +121,8 @@ updating these backend modules; workers launch fresh task processes per job.
 
 ## Saved Studio data
 
+Use **Edit run name** in a selected training run to update its display name in saved results and checkpoint selectors. The reader handles `PATCH /studio-api/v1/runs/:id` and atomically stores each label under `$TAMPER_API_WORKSPACE/notebook/run-names/`, keyed by the canonical run ID. Job and registered model names are managed separately.
+
 `server/studio.ts` follows the file contracts in the reference repository's
 `training_studio/run_sources.py`, `artifacts.py`, `inference_page.py`, and
 `evaluation_artifacts_page.py`. It scans immediate checkpoint run directories,
@@ -408,6 +410,10 @@ Reset removes only evaluation overrides. Review shows effective values, and the
 existing API override/config snapshot flow persists them with the run. Inputs are
 checked before advancing or submitting. Training loss behavior is unchanged.
 
+### Results leaderboard thresholds
+
+Applying a MyKad front or back cutoff requests `GET /studio-api/v1/runs/:id/leaderboard` with the selected artifact and side overrides. The reader evaluates saved predictions for the selected split using the Epoch details decision rule, then applies the selected leaderboard’s eligibility and tie-break rules. The production and FAR-under-FRR boards use the run’s evaluation constraints. The response includes skipped checkpoints with missing or incomplete predictions. Search and pagination operate on the returned ranking. Restore saved thresholds reloads the original artifact.
+
 ### Epoch CSV metrics and predictions
 
 Epoch details includes a bottom section for per-CSV metrics and saved prediction
@@ -439,7 +445,7 @@ stores notes at `$TAMPER_API_WORKSPACE/notebook/notes.json`, defaulting to
 with the workspace. Atomic file replacement prevents partial writes; revisions
 reject stale saves from another browser. Use one reader process for this store.
 The existing same-origin and optional bearer-token checks also protect notebook
-requests. Saved-results endpoints remain read-only.
+requests.
 
 Browser local storage is only an unsaved-draft fallback. Existing browser notes
 appear automatically when the server notebook is new; click Save notes to migrate.
@@ -618,6 +624,10 @@ in one scan without pagination. It writes a uniquely named CSV under
 batch does not submit a job. These snapshots are retained for review/retries;
 operators can remove unused snapshots once no pending form references them.
 
+In Docker, create `$TAMPER_HUB_WORKSPACE/studio/gradcam-inputs` as the
+configured Hub user before starting the stack. Compose mounts this directory
+writable in the reader at the same absolute path used by the API and worker.
+
 The operations backend must have access to that directory and the absolute
 image paths in the CSV. The Grad-CAM form fixes the prepared input selection,
 preserves per-image card types, and submits one existing `/gradcam-runs` job
@@ -640,6 +650,10 @@ its path and associated-job checks, then retries using `docker run --rm` with
 exist locally; no image is pulled. The container has no network, a read-only root
 filesystem, and only DAC_OVERRIDE/FOWNER capabilities. It mounts the run's parent
 and invokes `rm` with the single validated run path as an argument, without a shell.
+If Docker reports that `rm` was denied permission, the reader rechecks the path
+and associated jobs. It then retries as the run directory owner with the parent
+directory group and all capabilities dropped. This supports root-squashed NFS
+exports where those identities have directory write access.
 The reader process needs Docker CLI/daemon access on the same host and identical
 host paths. Containerized readers without Docker access do not support this
 fallback; read-only mount errors are deliberately not retried through Docker.
@@ -774,3 +788,67 @@ The form registers one collection per selected split and sends validation IDs in
 fraction of the training data. Configuration and Training runs each span the full
 page width, with runs immediately below configuration and import below the runs.
 The frontend remains independently runnable with `npm run dev`.
+
+## Inference capture metadata
+
+Inference report images expose an independent **Capture details** disclosure,
+including device, lighting, channel, and field provenance. The **Metadata
+breakdown** tab aggregates the entire run by each dimension; its counts open
+paginated image galleries with the same metadata and outcome filters. Error
+rate is `(fp + fn) / evaluated`; failed and unlabeled rows are counted separately,
+and groups without evaluated rows have an N/A rate. Unknown values remain visible.
+
+This requires the companion operations API update in `api/capture_metadata.py`
+and `api/report_routes.py`; restart the API after deploying those files. The new
+read-only `GET /inference-report/metadata` endpoint accepts the same run ID,
+report path, or artifact ID as existing report routes. Rows include
+`capture_metadata` and accept `metadata_field` and `metadata_value` filters,
+applied before pagination. Existing predictions and exports are not rewritten.
+
+Resolution prefers saved prediction fields and `metadata_json`, then the exact
+image stem in the sibling `datacollector_annotation/*.json`, then exact
+`ocr_path`, `ori_path`, or `image_path` matches in the category's
+`index_annotation.csv`, `index_annotation_.csv`, or card-specific annotation CSV.
+All annotation reads use backend allowed-root checks, including symlink checks.
+Only capture fields are returned; unrelated annotation data is not exposed.
+Explicit recognized path segments are the final fallback. Missing or malformed
+annotations produce Unknown rather than inferred device/lighting labels.
+
+`input_sensor` containing `websdk` maps to Web SDK; native `ios:` or
+`android_version` markers map to App. A bare SDK marker remains SDK
+(unspecified). OS markers do not identify a particular capture device. Field
+sources are shown in the disclosure so these mappings can be audited.
+
+For datasets stored under `/mnt5/auto-ekyc`, include that directory in
+`TAMPER_API_DATA_ROOTS` and mount it in the API container if applicable. Reports
+remain readable when annotations are inaccessible, but their missing fields are
+Unknown. Do not broaden the allowed roots merely to resolve an unrelated path.
+
+In Job monitor and Saved results, **Apply threshold** previews a cutoff from 0 to 1.
+**Save threshold** makes that cutoff the default for the selected prediction report.
+The operations API handles `PATCH /inference-report/threshold` and stores the value
+in `.<prediction filename>.display-threshold.json` beside the predictions.
+Successful rows with `prob_tampered >= threshold` count as tampered. Evaluation
+uses saved row labels. **Restore inference thresholds** clears the override and
+reloads the original decisions for each card type. File and archive downloads
+contain the original inference outputs.
+
+In a completed inference job, **Save fraud type** sets a job-wide default of
+`genuine` or `tamper` for unlabeled predictions. The operations API stores it on
+the inference resource. Select **Unspecified** and save to remove the default.
+The report shows the active threshold and fraud type, and uses both when
+calculating evaluation metrics and filtering images.
+
+For a migrated training folder, keep a sibling symlink with the original folder name pointing to the new directory. Store that original basename in the new directory's `.tamper-hub-identity.json` as the string field `originalFolder`. The reader verifies that the symlink resolves to this run before using the original path for run and checkpoint IDs. The directory and checkpoint paths it returns use the current folder name.
+
+Inference reports prepare category-wide Grad-CAM inputs through
+`POST /inference-report/gradcam-batch` on the operations API. The endpoint uses
+the report viewer's filters and writes a CSV under the API workspace's
+`gradcam-inputs/` directory. The Grad-CAM form submits the batch when the user
+selects Generate.
+
+### Saved inference paths
+
+The **Inference → Inference paths** section uses the operations API's persistent inference-path registry, shared with **Inference → Predict images**. Users can save a single image, image folder, CSV, CSV folder, or batch YAML. A CSV folder includes CSVs in its subfolders. Older browser entries offer **Save on server** for explicit migration. Deleting an entry removes its registry record.
+
+Choose a registered model, a saved training checkpoint, or a server checkpoint path with an optional configuration file. Check any combination of saved files and folders. The Run button queues one direct inference job per checked path with the selected checkpoint and configuration. Rows use the normal CSV card-type resolution and per-card checkpoint thresholds. An explicit threshold override applies to every checked path. The selected compute device applies to every checked path and defaults to CPU. A failed submission stays selected for retry.

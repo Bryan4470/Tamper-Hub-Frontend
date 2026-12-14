@@ -7,21 +7,27 @@ export function useEvaluatedCsvEpochs(
   runId: string,
   epochs: EpochRecord[],
   split: string | undefined,
+  thresholds: Record<string, string>,
 ) {
   const [state, setState] = useState<{
     epochs: EpochRecord[];
     warnings: string[];
+    completed: number;
+    total: number;
     loading: boolean;
-  }>({ epochs: [], warnings: [], loading: true });
+  }>({ epochs: [], warnings: [], completed: 0, total: 0, loading: true });
   useEffect(() => {
     const controller = new AbortController();
-    setState({ epochs: [], warnings: [], loading: true });
+    const candidates = epochs.filter((item) => item.split === split);
+    const total = candidates.length;
+    setState({ epochs: [], warnings: [], completed: 0, total, loading: true });
     async function load() {
       const resolved: EpochRecord[] = [];
       const warnings: string[] = [];
-      for (const epoch of epochs.filter((item) => item.split === split)) {
+      const tuning = Object.keys(thresholds).length > 0;
+      for (const epoch of candidates) {
         const datasets = new Map(
-          epoch.datasets.map((row) => [
+          (tuning ? [] : epoch.datasets).map((row) => [
             String(row.csv || row.source_csv || ""),
             row,
           ]),
@@ -30,10 +36,16 @@ export function useEvaluatedCsvEpochs(
           if (controller.signal.aborted) return;
           try {
             const result = await api<CardPerformance>(
-              endpoints.studio.performance(runId, prediction.id),
+              endpoints.studio.performance(runId, prediction.id, thresholds),
               { signal: controller.signal },
             );
             for (const row of result.datasets || []) {
+              if (tuning && Number(row.excluded) > 0) {
+                warnings.push(
+                  `${epoch.checkpoint}: ${row.csv} has incomplete predictions and was excluded from the ranking.`,
+                );
+                continue;
+              }
               datasets.set(String(row.csv || row.source_csv || ""), row);
             }
             warnings.push(
@@ -43,18 +55,25 @@ export function useEvaluatedCsvEpochs(
             );
           } catch (error) {
             if (controller.signal.aborted) return;
-            warnings.push(
-              `${epoch.checkpoint}: ${(error as Error).message}. Only available saved summaries are included for this artifact.`,
-            );
+            warnings.push(`${epoch.checkpoint}: ${(error as Error).message}.`);
           }
         }
+        if (controller.signal.aborted) return;
         resolved.push({ ...epoch, datasets: [...datasets.values()] });
+        const completed = resolved.length;
+        setState((previous) => ({ ...previous, completed }));
       }
       if (!controller.signal.aborted)
-        setState({ epochs: resolved, warnings, loading: false });
+        setState({
+          epochs: resolved,
+          warnings,
+          completed: total,
+          total,
+          loading: false,
+        });
     }
     void load();
     return () => controller.abort();
-  }, [runId, epochs, split]);
+  }, [runId, epochs, split, thresholds]);
   return state;
 }

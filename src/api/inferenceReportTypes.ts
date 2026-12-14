@@ -2,8 +2,11 @@ export type ReportSource = {
   runId?: string;
   path?: string;
   artifactId?: string;
+  threshold?: number;
 };
 export type InferenceReportData = {
+  fraud_type?: "genuine" | "tamper" | null;
+  saved_threshold?: number | null;
   directory: string;
   status: string;
   full_results: boolean;
@@ -23,6 +26,7 @@ export type InferenceReportData = {
   warnings: string[];
 };
 export type ReportPrediction = {
+  capture_metadata?: CaptureMetadata;
   card_type?: string;
   row_index: number;
   image_path: string;
@@ -32,4 +36,25 @@ export type ReportPrediction = {
   threshold: number | null;
   outcome: string;
   error?: string;
+};
+
+export type MetadataField = "device" | "lighting" | "platform";
+export type MetadataFilter = { field: MetadataField; value: string };
+export type CaptureMetadata = Record<MetadataField, string> & {
+  sources: Partial<Record<MetadataField, string>>;
+};
+export type MetadataGroup = {
+  value: string;
+  total: number;
+  evaluated: number;
+  fp: number;
+  fn: number;
+  errors: number;
+  failed: number;
+  unlabeled: number;
+  error_rate: number | null;
+};
+export type MetadataBreakdown = {
+  total: number;
+  groups: Record<MetadataField, MetadataGroup[]>;
 };

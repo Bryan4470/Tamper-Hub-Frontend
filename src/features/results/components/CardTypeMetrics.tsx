@@ -1,11 +1,7 @@
-import { useState } from "react";
-import { endpoints } from "@/api/endpoints";
 import type { CardPerformance, SavedArtifact } from "@/api/studioTypes";
 import { Table } from "@/components/data-display/Table";
 import { Empty } from "@/components/ui/Empty";
-import { Field } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
-import { useRemote } from "@/hooks/useRemote";
 import { pct } from "@/utils/format";
 
 const keys = [
@@ -39,64 +35,40 @@ const rates = new Set([
 ]);
 
 export function CardTypeMetrics({
-  runId,
-  predictions,
-  revision,
+  prediction,
+  performance,
+  loading,
 }: {
-  runId: string;
-  predictions: SavedArtifact[];
-  revision: number;
+  prediction?: SavedArtifact;
+  performance: CardPerformance | null;
+  loading: boolean;
 }) {
-  const [selected, setSelected] = useState("");
-  const prediction =
-    predictions.find((item) => item.id === selected) || predictions[0];
-  const remote = useRemote<CardPerformance | null>(
-    prediction ? endpoints.studio.performance(runId, prediction.id) : null,
-    null,
-    revision,
-    60000,
-  );
   return (
     <section>
       <h4>Performance by card type</h4>
-      {predictions.length > 1 && (
-        <Field label="Card metrics prediction file">
-          <select
-            value={prediction.id}
-            onChange={(event) => setSelected(event.target.value)}
-          >
-            {predictions.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.filename}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      <Notice error>{remote.error}</Notice>
       {!prediction ? (
         <Empty title="No saved predictions for card-type metrics">
           This checkpoint and split need saved per-image predictions to
           calculate the breakdown.
         </Empty>
-      ) : remote.loading ? (
+      ) : loading ? (
         <p role="status">Calculating card-type metrics…</p>
       ) : (
-        remote.data && (
+        performance && (
           <>
-            {remote.data.warnings.map((warning) => (
+            {performance.warnings.map((warning) => (
               <Notice error key={warning}>
                 {warning}
               </Notice>
             ))}
             <p className="muted">
-              Calculated from saved predictions using their applied decisions.
+              Calculated from saved predictions at the selected thresholds.
               Tamper is the positive class. Failed or unlabeled rows are
               excluded; unavailable rates are N/A.
             </p>
-            {remote.data.cards.length ? (
+            {performance.cards.length ? (
               <Table
-                rows={remote.data.cards}
+                rows={performance.cards}
                 columns={keys.map((key) => ({
                   key,
                   label: key.replaceAll("_", " "),

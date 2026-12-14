@@ -24,7 +24,9 @@ export function SavedRunResults({
   go,
   revision,
   act,
-}: Pick<HubProps, "revision" | "act" | "go"> & {
+  models,
+  busy,
+}: Pick<HubProps, "revision" | "act" | "go" | "models" | "busy"> & {
   selected: string;
   initialCheckpoint?: string;
   action?: ReactNode;
@@ -51,6 +53,10 @@ export function SavedRunResults({
   const [split, setSplit] = useState("");
   const [epochSplit, setEpochSplit] = useState<string | null>(null);
   const [artifactId, setArtifactId] = useState("");
+  const [thresholds, setThresholds] = useState<Record<string, string>>({});
+  const [epochThresholds, setEpochThresholds] = useState<
+    Record<string, string>
+  >({});
   const data = detail.data;
   const splits = [
     ...new Set(data?.artifacts.map((artifact) => artifact.split) || []),
@@ -69,7 +75,11 @@ export function SavedRunResults({
       <Card title={data.run.name} action={action}>
         <InferenceReport
           go={go}
-          source={{ path: data.run.directory }}
+          source={
+            data.run.inference_id
+              ? { runId: data.run.inference_id }
+              : { path: data.run.directory }
+          }
           act={act}
           revision={revision}
         />
@@ -157,6 +167,7 @@ export function SavedRunResults({
                 runId={selected}
                 revision={revision}
                 onSelect={(value, selectedSplit) => {
+                  setEpochThresholds({});
                   setCheckpoint(value);
                   setSplit(selectedSplit);
                   setEpochSplit(selectedSplit);
@@ -166,11 +177,15 @@ export function SavedRunResults({
               />
             ) : tab === "Epoch details" ? (
               <EpochDetails
+                act={act}
+                models={models}
+                busy={busy}
                 go={go}
                 key={selected}
                 runId={selected}
                 revision={revision}
                 initialCheckpoint={checkpoint}
+                initialThresholds={epochThresholds}
                 initialSplit={
                   epochSplit || (activeSplit === "test" ? "test" : "validation")
                 }
@@ -204,6 +219,7 @@ export function SavedRunResults({
                         <select
                           value={activeSplit}
                           onChange={(e) => {
+                            setThresholds({});
                             setSplit(e.target.value);
                             setArtifactId("");
                           }}
@@ -242,7 +258,11 @@ export function SavedRunResults({
                         artifact={artifact}
                         revision={revision}
                         act={act}
-                        onOpenCheckpoint={(value) => {
+                        thresholds={thresholds}
+                        onApplyThresholds={setThresholds}
+                        onSelectCheckpoint={setCheckpoint}
+                        onOpenCheckpoint={(value, applied) => {
+                          setEpochThresholds(applied);
                           setEpochSplit(activeSplit);
                           setCheckpoint(value);
                           setTab("Epoch details");

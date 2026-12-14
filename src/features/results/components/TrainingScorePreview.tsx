@@ -12,10 +12,14 @@ export function TrainingScorePreview({
   runId,
   artifact,
   revision,
+  overrides,
+  onThresholdChange,
 }: {
   runId: string;
   artifact: SavedArtifact;
   revision: number;
+  overrides: ReadonlyMap<string, number>;
+  onThresholdChange: (card: string, value: number | null) => void;
 }) {
   const remote = useRemote<SavedScoreDistribution | null>(
     endpoints.studio.scoreDistribution(runId, artifact.id),
@@ -24,11 +28,16 @@ export function TrainingScorePreview({
     60000,
   );
   const [card, setCard] = useState("");
-  const [threshold, setThreshold] = useState(0.5);
   const [budget, setBudget] = useState("1");
   const data = remote.data;
   const cards = Object.keys(data?.cards || {});
   const selectedCard = cards.includes(card) ? card : cards[0] || "";
+  const savedThreshold = data?.thresholds?.[selectedCard];
+  const thresholdFor = (name: string) =>
+    overrides.get(name) ?? data?.thresholds?.[name] ?? 0.5;
+  const threshold = thresholdFor(selectedCard);
+  const setThreshold = (value: number) =>
+    onThresholdChange(selectedCard, value);
   const rows = data?.cards[selectedCard] || [];
   const metrics = scoreMetrics(rows, threshold);
   const maxFrr = budget.trim() ? Number(budget) / 100 : NaN;
@@ -107,12 +116,57 @@ export function TrainingScorePreview({
                     />
                   </Field>
                 </div>
+                <p className="muted">
+                  {savedThreshold == null
+                    ? "No common saved threshold for " +
+                      selectedCard +
+                      ". Preview default: 0.5."
+                    : "Saved threshold for " +
+                      selectedCard +
+                      ": " +
+                      savedThreshold}
+                </p>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={!overrides.has(selectedCard)}
+                  onClick={() => onThresholdChange(selectedCard, null)}
+                >
+                  Reset {selectedCard} threshold
+                </button>
                 <p aria-live="polite">
                   Genuine: {metrics.genuine} · Tampered: {metrics.tamper} · FRR:{" "}
                   {pct(metrics.frr)} ({metrics.fp} rejected) · Tamper detection:{" "}
                   {pct(metrics.detection)} ({metrics.tp} detected) · FAR:{" "}
                   {pct(metrics.far)}
                 </p>
+                {cards.length > 1 && (
+                  <table>
+                    <caption>Preview by card type</caption>
+                    <thead>
+                      <tr>
+                        <th>Card type</th>
+                        <th>Threshold</th>
+                        <th>FAR</th>
+                        <th>FRR</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cards.map((name) => {
+                        const cutoff = thresholdFor(name);
+                        const result = scoreMetrics(data.cards[name], cutoff);
+                        return (
+                          <tr key={name}>
+                            <th scope="row">{name}</th>
+                            <td>{cutoff}</td>
+                            <td>{pct(result.far)}</td>
+                            <td>{pct(result.frr)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
                 {!validBudget ? (
                   <Notice error>
                     Enter an FRR percentage between 0 and 100.
