@@ -1,3 +1,4 @@
+import { copyText } from "@/utils/copyText";
 import { CardThresholdFields } from "@/components/forms/CardThresholdFields";
 import { numericThresholds, thresholdDraft } from "@/utils/cardThresholds";
 import { type FormEvent, useState } from "react";
@@ -97,6 +98,28 @@ export function ModelsPage(props: HubProps) {
             columns={[
               { key: "name", label: "Model" },
               {
+                key: "jobs",
+                label: (
+                  <span className="metric-label">
+                    Linked jobs{" "}
+                    <HelpTip
+                      label="Linked jobs"
+                      text="Add a linked job to a model checkpoint to track its inference runs."
+                    />
+                  </span>
+                ),
+                render: (model) => (
+                  <ModelJobs
+                    modelId={model.id}
+                    modelName={model.name}
+                    revision={props.revision}
+                    busy={props.busy}
+                    act={props.act}
+                    go={props.go}
+                  />
+                ),
+              },
+              {
                 key: "checkpoint_path",
                 label: "Checkpoint",
                 render: (model) => (
@@ -113,10 +136,7 @@ export function ModelsPage(props: HubProps) {
                         onClick={(event) => {
                           event.stopPropagation();
                           void props.act(
-                            () =>
-                              navigator.clipboard.writeText(
-                                model.checkpoint_path,
-                              ),
+                            () => copyText(model.checkpoint_path),
                             "Checkpoint path copied.",
                           );
                         }}
@@ -139,26 +159,20 @@ export function ModelsPage(props: HubProps) {
                 ),
               },
               {
-                key: "jobs",
-                label: (
-                  <span className="metric-label">
-                    Linked jobs{" "}
-                    <HelpTip
-                      label="Linked jobs"
-                      text="Add a linked job to a model checkpoint to track its inference runs."
-                    />
-                  </span>
-                ),
-                render: (model) => (
-                  <ModelJobs
-                    modelId={model.id}
-                    modelName={model.name}
-                    revision={props.revision}
-                    busy={props.busy}
-                    act={props.act}
-                    go={props.go}
-                  />
-                ),
+                key: "result_thresholds",
+                label: "Thresholds",
+                render: (model) => {
+                  const values = Object.entries(
+                    thresholdDraft(model.result_thresholds),
+                  );
+                  return values.length
+                    ? values.map(([card, value]) => (
+                        <div key={card}>
+                          {card} · {value}
+                        </div>
+                      ))
+                    : "None set";
+                },
               },
               {
                 key: "remark",

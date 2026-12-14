@@ -2796,6 +2796,38 @@ test("saved epoch details register only the selected available checkpoint", asyn
       }),
   );
   await openPage(page, "Models");
+  const registryTable = page.getByRole("table").filter({
+    has: page.getByRole("columnheader", { name: "Checkpoint", exact: true }),
+  });
+  await expect(registryTable.getByRole("columnheader")).toHaveText([
+    "Model",
+    /Linked jobs/,
+    "Checkpoint",
+    "Thresholds",
+    "Remark",
+    "Saved",
+    "Actions",
+  ]);
+  const row = registryTable.getByRole("row").filter({
+    has: page.getByRole("button", { name: model.name, exact: true }),
+  });
+  for (const [card, cutoff] of Object.entries(cutoffs))
+    await expect(row).toContainText(card + " · " + cutoff);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: undefined,
+    }),
+  );
+  await row
+    .getByRole("button", { name: "Copy checkpoint path for " + model.name })
+    .click();
+  const copied = await page.evaluate(async () => {
+    Reflect.deleteProperty(navigator, "clipboard");
+    return navigator.clipboard.readText();
+  });
+  expect(copied).toBe("/saved/registry/epoch_61.pth");
   const performance = page.waitForRequest((request) => {
     const url = new URL(request.url());
     return (
