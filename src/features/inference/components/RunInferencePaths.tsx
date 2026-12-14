@@ -72,7 +72,7 @@ export function RunInferencePaths({
         const body = {
           ...selection.model,
           threshold,
-          name: inferenceName(item.path, selection.name, runCard),
+          name: inferenceName(item.path, selection.name, runCard, item.type),
           input_type: item.type,
           input_path: item.path,
           card_type: runCard,

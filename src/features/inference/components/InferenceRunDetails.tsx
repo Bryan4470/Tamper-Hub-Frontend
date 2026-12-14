@@ -1,3 +1,4 @@
+import { terminal } from "@/utils/jobs";
 import { useState } from "react";
 import { endpoints } from "@/api/endpoints";
 import { download } from "@/api/artifacts";
@@ -25,7 +26,7 @@ type PredictionPage = Page & {
 export function InferenceRunDetails(
   props: Pick<HubProps, "revision" | "go" | "act" | "models" | "datasets"> & {
     selected: string;
-    embedded?: boolean;
+    jobStatus?: string;
   },
 ) {
   const { selected } = props;
@@ -46,8 +47,9 @@ export function InferenceRunDetails(
     : artifacts.includes(artifact)
       ? artifact
       : artifacts[0];
+  const showResults = !props.jobStatus || props.jobStatus === "succeeded";
   const results = useRemote<PredictionPage>(
-    selected && !hasReport
+    selected && showResults && !hasReport
       ? endpoints.inference.predictions(selected, offset)
       : null,
     emptyPage,
@@ -211,7 +213,41 @@ export function InferenceRunDetails(
       )}
     </>
   );
-  if (props.embedded) return content;
+  if (props.jobStatus) {
+    const output =
+      details.data.output_dir ||
+      (terminal(props.jobStatus) ||
+      details.data.request?.save_full_results === false
+        ? "No output folder recorded"
+        : "Waiting for output folder");
+    return (
+      <>
+        <dl className="review-list" aria-label="Inference paths">
+          <div>
+            <dt>Input path</dt>
+            <dd className="result-path">
+              {display.input ||
+                (details.loading ? "Loading…" : "No input path recorded")}
+            </dd>
+          </div>
+          <div>
+            <dt>Run output folder</dt>
+            <dd className="result-path">
+              {details.loading ? "Loading…" : output}
+            </dd>
+          </div>
+        </dl>
+        {showResults ? (
+          <section aria-label="Inference results">
+            <h3>Inference results</h3>
+            {content}
+          </section>
+        ) : (
+          <Notice error>{details.error}</Notice>
+        )}
+      </>
+    );
+  }
   return (
     <Card
       title={display.name}

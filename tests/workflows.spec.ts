@@ -940,8 +940,9 @@ for (const mode of ["image", "directory", "csv", "csv_dir", "batch_config"]) {
     await form.getByLabel("Input type").selectOption(mode);
     const inputPath =
       mode === "directory"
-        ? "/images/mykadback_affin/tamper"
+        ? "/datasets/mykad_production/mykadback/"
         : `/inputs/${mode}`;
+    const inputName = mode === "directory" ? "mykad_production" : mode;
     await form.getByLabel("Input path on server").fill(inputPath);
     await form.getByLabel("Card type for inference").selectOption("mykadback");
     await form.getByLabel("Crop cards before prediction").check();
@@ -952,7 +953,7 @@ for (const mode of ["image", "directory", "csv", "csv_dir", "batch_config"]) {
     await form.getByLabel("Known label (optional)").selectOption("tamper");
     await expect(form.getByLabel("Inference run name")).toHaveAttribute(
       "placeholder",
-      `${inputPath.split("/").pop()} · best · MyKad back`,
+      `${inputName} · best · MyKad back`,
     );
     if (mode === "csv")
       await form.getByLabel("Inference run name").fill("October review");
@@ -963,9 +964,7 @@ for (const mode of ["image", "directory", "csv", "csv_dir", "batch_config"]) {
     await expect(page.getByText("Inference queued.")).toBeVisible();
     expect(submitted).toMatchObject({
       name:
-        mode === "csv"
-          ? "October review"
-          : `${inputPath.split("/").pop()} · best · MyKad back`,
+        mode === "csv" ? "October review" : `${inputName} · best · MyKad back`,
       checkpoint_path: "/models/best.pth",
       config_path: null,
       input_type: mode,
@@ -3298,6 +3297,50 @@ test("capture metadata expands independently and breakdown drills into filtered 
   expect(writes).toEqual([]);
 });
 
+test("Job monitor shows inference input while queued and its recorded output when available", async ({
+  page,
+}) => {
+  const job = {
+    id: "job_paths",
+    resource_id: "inference_paths",
+    name: "Production backs",
+    kind: "inference",
+    status: "queued",
+    progress: 0,
+  };
+  const input = "/datasets/mykad_production/mykadback";
+  const output = "/results/production_20261214";
+  let folder = "";
+  await page.route("**/api/v1/jobs?**", (route) =>
+    route.fulfill({ json: collection([job]) }),
+  );
+  await page.route("**/api/v1/jobs/job_paths", (route) =>
+    route.fulfill({ json: job }),
+  );
+  await page.route("**/api/v1/inference-runs/inference_paths", (route) =>
+    route.fulfill({
+      json: {
+        request: { input_path: input, output_root: "/results" },
+        output_dir: folder,
+      },
+    }),
+  );
+  await openPage(page, "Job monitor");
+  await page.getByRole("button", { name: job.name }).click();
+  const paths = page.getByLabel("Inference paths", { exact: true });
+  await expect(paths).toContainText(input);
+  await expect(paths).toContainText("Waiting for output folder");
+  job.status = "running";
+  folder = output;
+  await expect(paths).toContainText(output, { timeout: 10000 });
+  job.status = "failed";
+  await expect(page.locator(".detail-summary .status")).toHaveText("failed");
+  await expect(paths).toContainText(output);
+  await expect(
+    page.getByRole("region", { name: "Inference results" }),
+  ).toHaveCount(0);
+});
+
 test("completed inference job redisplays artifact predictions at the selected threshold", async ({
   page,
 }) => {
@@ -3320,6 +3363,10 @@ test("completed inference job redisplays artifact predictions at the selected th
     route.fulfill({
       json: {
         name: job.name,
+        request: {
+          input_path: "/datasets/october.csv",
+          save_full_results: false,
+        },
         status: "succeeded",
         prediction_artifact_ids: ["artifact_one", "artifact_two"],
       },
@@ -3363,6 +3410,12 @@ test("completed inference job redisplays artifact predictions at the selected th
   });
   await openPage(page, "Job monitor");
   await page.getByRole("button", { name: job.name }).click();
+  await expect(
+    page.getByLabel("Inference paths", { exact: true }),
+  ).toContainText("/datasets/october.csv");
+  await expect(
+    page.getByLabel("Inference paths", { exact: true }),
+  ).toContainText("No output folder recorded");
   const results = page.getByRole("region", {
     name: "Inference results",
     exact: true,
@@ -3501,17 +3554,27 @@ test("Inference paths launches one inference per selected server path and retrie
       });
     }
     expect(body.threshold).toBe(0.31);
+    if (body.input_type === "directory")
+      expect(body.name).toContain("mykad_production · ");
     expect(body.device).toBe("GPU-test");
     expect(body.checkpoint_path).toBe("/model/epoch_50.pth");
     expect(body.input_type).toBe(
-      body.input_path === "/data/back" ? "directory" : "csv",
+      body.input_path === "/data/mykad_production/mykadback_2026"
+        ? "directory"
+        : "csv",
     );
     expect(body.card_type).toBe(
-      body.input_path === "/data/back" ? "mykadback_2026" : "mykadfront_2026",
+      body.input_path === "/data/mykad_production/mykadback_2026"
+        ? "mykadback_2026"
+        : "mykadfront_2026",
     );
-    expect(body.crop).toBe(body.input_path === "/data/back");
+    expect(body.crop).toBe(
+      body.input_path === "/data/mykad_production/mykadback_2026",
+    );
     expect(body.default_label).toBe(
-      body.input_path === "/data/back" ? "tamper" : null,
+      body.input_path === "/data/mykad_production/mykadback_2026"
+        ? "tamper"
+        : null,
     );
     requests.push({
       path: body.input_path,
@@ -3528,10 +3591,13 @@ test("Inference paths launches one inference per selected server path and retrie
   await page.getByText("Inference paths", { exact: true }).click();
   const panel = page.getByRole("region", { name: "Saved inference paths" });
   await panel.getByLabel("Compute device").selectOption("GPU-test");
-  for (const path of ["/data/front.csv", "/data/back"]) {
+  for (const path of [
+    "/data/front.csv",
+    "/data/mykad_production/mykadback_2026",
+  ]) {
     await page.getByRole("button", { name: "Add path" }).click();
     await panel.getByLabel("Input type").selectOption("csv");
-    if (path === "/data/back") {
+    if (path === "/data/mykad_production/mykadback_2026") {
       await panel.getByLabel("Input type").selectOption("directory");
       await panel.getByLabel("Saved card type").selectOption("mykadback_2026");
       await panel.getByLabel("Crop cards before prediction").check();
@@ -3552,8 +3618,8 @@ test("Inference paths launches one inference per selected server path and retrie
   await expect.poll(() => requests.length).toBe(3);
   expect(requests.map((item) => item.path)).toEqual([
     "/data/front.csv",
-    "/data/back",
-    "/data/back",
+    "/data/mykad_production/mykadback_2026",
+    "/data/mykad_production/mykadback_2026",
   ]);
   expect(requests[0].key).toBeTruthy();
   expect(requests[1].key).toBe(requests[2].key);

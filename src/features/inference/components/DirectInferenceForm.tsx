@@ -69,6 +69,7 @@ export function DirectInferenceForm(
           "Uploaded images",
     selection.name,
     card,
+    inputSource === "server" ? inputType : undefined,
   );
 
   const item = savedInputs[selectedInput];

@@ -102,19 +102,14 @@ export function JobDetails(
         <span>{details.data.phase}</span>
         <span>{pct(details.data.progress)}</span>
       </div>
-      {details.data.kind === "inference" &&
-        details.data.status === "succeeded" &&
-        details.data.resource_id && (
-          <section aria-label="Inference results">
-            <h3>Inference results</h3>
-            <InferenceRunDetails
-              {...props}
-              selected={details.data.resource_id}
-              key={details.data.resource_id}
-              embedded
-            />
-          </section>
-        )}
+      {details.data.kind === "inference" && details.data.resource_id && (
+        <InferenceRunDetails
+          {...props}
+          selected={details.data.resource_id}
+          key={details.data.resource_id}
+          jobStatus={details.data.status}
+        />
+      )}
       <dl className="review-list">
         {[
           ["Created", details.data.created_at],

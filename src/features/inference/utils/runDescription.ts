@@ -1,3 +1,4 @@
+import type { InputType } from "@/features/inference/utils/inputPaths";
 import type { Row } from "@/api/types";
 
 export const inputLabels: Record<string, string> = {
@@ -22,9 +23,27 @@ export function pathName(path: string = "") {
       .pop() || ""
   );
 }
-export function inferenceName(input: string, checkpoint: string, card: string) {
+export function inferenceName(
+  input: string,
+  checkpoint: string,
+  card: string,
+  type?: InputType,
+) {
+  const parts = input
+    .trim()
+    .split(/[\\/]+/)
+    .filter(Boolean);
+  const leaf = parts.at(-1) || "Input";
+  const parent = parts.at(-2);
+  const inputName =
+    (type === "directory" || type === "csv_dir") &&
+    Object.hasOwn(cardLabels, leaf.toLowerCase()) &&
+    parent &&
+    !/^[a-z]:$/i.test(parent)
+      ? parent
+      : leaf;
   return [
-    pathName(input) || "Input",
+    inputName,
     pathName(checkpoint).replace(/\.(pth|pt)$/i, "") || "Checkpoint",
     cardLabels[card] || card,
   ]
